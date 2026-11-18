@@ -167,35 +167,42 @@ button:active, .pressable:active { transform: scale(0.97); }
   font: 0.82em var(--font-mono);
   background: var(--code-bg); padding: 1px 5px; border-radius: 4px;
 }
-/* Блок кода в ответе: код виден ВЕСЬ по высоте (листается сам чат — одна
-   прокрутка на экране, вложенные цепляют палец на телефоне). Вбок — свой
-   скролл, чтобы длинные строки не растягивали карточку. */
+/* Блок кода в ответе. Длинный код НЕ растягивает ленту на несколько экранов:
+   у блока своя прокрутка (по высоте ~13 строк и вбок для длинных строк), а
+   панель с кнопкой «Скопировать» липнет к верху — кнопка всегда на виду.
+   Прокрутка внутри блока не «залипает»: доскроллил код до конца — дальше
+   листается сама лента (scroll chaining по умолчанию). */
 .msg.assistant .md-code-wrap {
-  margin: 8px 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+  position: relative; margin: 8px 0; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--code-bg);
 }
 .msg.assistant pre.md-code {
-  margin: 0; padding: 12px; border: none; border-radius: 0;
-  overflow-x: auto; overflow-y: visible; max-height: none;
-  background: var(--code-bg);
+  margin: 0; padding: 12px; border: none; border-radius: 0 0 7px 7px;
+  overflow: auto; max-height: 264px; -webkit-overflow-scrolling: touch;
+  background: var(--code-bg); white-space: pre;
 }
+.msg.assistant .md-code-wrap.expanded pre.md-code { max-height: none; }
 .msg.assistant pre.md-code code { background: none; padding: 0; font: 12px/1.5 var(--font-mono); }
 
-/* Панель блока кода: язык слева, кнопка «Копировать» справа — всегда видна
-   в начале блока и никогда не наезжает на текст. */
+/* Панель блока кода: язык (и число строк) слева, кнопки справа — всегда видны
+   в начале блока и не наезжают на текст. */
 .md-code-bar {
+  position: sticky; top: 0; z-index: 2;
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 6px 8px 6px 12px; background: var(--surface-2);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border); border-radius: 7px 7px 0 0;
 }
 .md-code-lang {
   font: 500 11px var(--font-ui); color: var(--muted); letter-spacing: 0.02em;
   text-transform: lowercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.copy-code {
+.md-code-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.copy-code, .code-toggle {
   flex: none; min-height: 32px; padding: 6px 12px; border-radius: 7px;
   border: 1px solid var(--border-strong); background: var(--surface-solid);
   color: var(--text); font: 500 12px var(--font-ui); cursor: pointer;
 }
+.code-toggle { border-color: var(--border); color: var(--muted); }
 .copy-code.done { color: var(--ok); border-color: var(--ok); }
 .msg.assistant blockquote {
   margin: 8px 0; padding: 4px 12px; border-left: 2px solid var(--border-strong); color: var(--muted);
@@ -235,8 +242,9 @@ button:active, .pressable:active { transform: scale(0.97); }
 .tool .badge.ok { background: rgba(107,122,58,0.16); color: var(--ok); }
 .tool .badge.err { background: rgba(176,63,40,0.14); color: var(--danger); }
 .tool pre {
-  margin: 0; padding: 12px; background: var(--code-bg); overflow-x: auto;
+  margin: 0; padding: 12px; background: var(--code-bg); overflow: auto; max-height: 320px;
   font: 12px/1.5 var(--font-mono); border-top: 1px solid var(--border);
+  -webkit-overflow-scrolling: touch;
 }
 .diff-add { color: var(--ok); }
 .diff-del { color: var(--danger); }

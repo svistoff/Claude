@@ -980,11 +980,34 @@ function scheduleAssistantRender(m) {
     _renderTimer = null; _renderAt = Date.now(); renderAssistant(m);
   }, 80);
 }
+// Перерисовка на каждом куске ответа пересоздаёт блоки кода. Запоминаем, где
+// человек читал (прокрутка внутри блока, развёрнут ли) — иначе во время ответа
+// блок дёргался бы к началу.
+function captureCodeState(m) {
+  const out = [];
+  m.querySelectorAll(".md-code-wrap").forEach((w) => {
+    const pre = w.querySelector("pre");
+    out.push({ top: pre ? pre.scrollTop : 0, expanded: w.classList.contains("expanded") });
+  });
+  return out;
+}
+function applyCodeState(m, saved) {
+  if (!saved || !saved.length) return;
+  m.querySelectorAll(".md-code-wrap").forEach((w, i) => {
+    const s = saved[i]; if (!s) return;
+    if (s.expanded) setCodeExpanded(w, true);
+    const pre = w.querySelector("pre");
+    if (pre && s.top) pre.scrollTop = s.top;
+  });
+}
+
 function renderAssistant(m) {
   if (!m || !m.isConnected) return;
   // Ленту не дёргаем, если пользователь отлистал вверх читать код.
   const stick = nearBottom();
+  const codeState = captureCodeState(m);
   m.innerHTML = mdToHtml(m._raw || "");
+  applyCodeState(m, codeState);
   if (stick) scrollDown();
 }
 function flushAssistantRender() {
@@ -1098,6 +1121,13 @@ async function copyText(text) {
 }
 
 $("#chat").addEventListener("click", async (e) => {
+  // «Развернуть/Свернуть» — показать блок кода целиком или снова свернуть.
+  const toggle = e.target.closest(".code-toggle");
+  if (toggle) {
+    const wrap = toggle.closest(".md-code-wrap");
+    setCodeExpanded(wrap, !wrap.classList.contains("expanded"));
+    return;
+  }
   const btn = e.target.closest(".copy-code");
   if (!btn) return;
   const wrap = btn.closest(".md-code-wrap");
@@ -1137,6 +1167,35 @@ function mdInline(s) {
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   return s;
 }
+// ---------- Блоки кода: короткие по умолчанию, длинные — со своей прокруткой ----
+// Панель (язык · число строк + «Развернуть» + «Скопировать») липкая: при прокрутке
+// длинного кода кнопка «Скопировать» остаётся на виду, её не нужно искать выше.
+const CODE_FOLD_LINES = 14;   // больше этого — блок ограничиваем по высоте
+
+function codeBlockHtml(lang, code) {
+  const lines = code ? code.split("\n").length : 0;
+  const long = lines > CODE_FOLD_LINES;
+  const label = escapeHtml(lang || "код") + (long ? " · " + lines + " стр." : "");
+  return '<div class="md-code-wrap' + (long ? " long" : "") + '">'
+    + '<div class="md-code-bar"><span class="md-code-lang">' + label + "</span>"
+    + '<span class="md-code-actions">'
+    + (long ? '<button class="code-toggle pressable" type="button" aria-expanded="false">Развернуть</button>' : "")
+    + '<button class="copy-code pressable" type="button" aria-label="Скопировать код">Скопировать</button>'
+    + "</span></div>"
+    + '<pre class="md-code" tabindex="0"><code>' + escapeHtml(code) + "</code></pre></div>";
+}
+
+// Развернуть/свернуть блок целиком (кнопка в панели кода).
+function setCodeExpanded(wrap, open) {
+  if (!wrap) return;
+  wrap.classList.toggle("expanded", open);
+  const btn = wrap.querySelector(".code-toggle");
+  if (btn) {
+    btn.textContent = open ? "Свернуть" : "Развернуть";
+    btn.setAttribute("aria-expanded", String(open));
+  }
+}
+
 function mdToHtml(src) {
   const blocks = [];
   const M = "";
@@ -1146,13 +1205,7 @@ function mdToHtml(src) {
   const fences = (src.match(/```/g) || []).length;
   if (fences % 2) src += "\n```";
   src = src.replace(/```(\w*)\n?([\s\S]*?)```/g, (m, lang, code) => {
-    // У каждого блока кода — своя панель: язык и кнопка «Копировать».
-    // Код показываем целиком, по высоте не обрезаем: листается сам чат,
-    // иначе на телефоне вложенная прокрутка залипает.
-    blocks.push('<div class="md-code-wrap">'
-      + '<div class="md-code-bar"><span class="md-code-lang">' + escapeHtml(lang || "код") + "</span>"
-      + '<button class="copy-code pressable" type="button" aria-label="Скопировать код">Копировать</button></div>'
-      + '<pre class="md-code"><code>' + escapeHtml(code.replace(/\n$/, "")) + "</code></pre></div>");
+    blocks.push(codeBlockHtml(lang, code.replace(/\n$/, "")));
     return M + (blocks.length - 1) + M;
   });
   const lines = src.split("\n");
