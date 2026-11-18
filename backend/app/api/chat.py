@@ -76,19 +76,23 @@ def _sse_response(job: Job, from_seq: int = 0) -> StreamingResponse:
 
 
 def _notify_if_unwatched(job: Job) -> None:
-    """Если задачу никто не смотрел (вкладка закрыта) — пришлём итог в Telegram."""
+    """Если задачу никто не смотрел (вкладка закрыта) — пришлём итог в Telegram.
+
+    Только сам ответ агента, без служебных приписок: в Telegram пользователь ждёт
+    результат, а не отчёт о том, что он был не у экрана.
+    """
     if job.watching:
         return
     text = (job.final_text or "").strip()
     if not text:
         if job.error:
-            text = "Задача завершилась с ошибкой: " + job.error[:400]
+            text = "Не получилось: " + job.error[:400]
         else:
             return
     from ..mentor import telegram as tg
     if not tg.configured():
         return
-    ok, err = tg.send_message("✅ Готово, пока ты был не у экрана:\n\n" + text, markdown=True)
+    ok, err = tg.send_message(text, markdown=True)
     if not ok:
         log.warning("не удалось переслать итог в Telegram: %s", err)
 

@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
+import re
 import time
 import uuid
 from pathlib import Path
@@ -47,6 +49,15 @@ TELEGRAM_NOTE = """
   и дальше по делу.
 - не придумывай номера задач и не выдумывай данные: если чего-то нет в базе,
   так и скажи прямо.
+
+НЕ ЛЕЗЬ НА СЕРВЕР БЕЗ НУЖДЫ (это важно):
+- если вопрос можно решить ответом или знанием — просто ответь, не вызывая
+  инструментов. «Напомни задачи», «что по работе», «как дела» — это разговор,
+  а не задача для терминала.
+- не вызывай терминал, чтобы «посмотреть», если об этом не просили. Лишние
+  команды пугают: они выглядят как запрос разрешения на что-то опасное.
+- если нужен доступ к файлам или серверу — сначала одной фразой скажи, что
+  собираешься сделать и зачем, и только потом делай.
 
 ЛИЧНЫЕ ЗАДАЧИ И ОТЧЁТЫ (инструменты tasks и worklog):
 - «запиши задачу …» → tasks add. «что в задачах» → tasks list. «сделал #3» → tasks done.
@@ -99,6 +110,49 @@ def _tool_label(name: str, args: dict) -> str:
         return tpl.split(" {")[0]
 
 
+_CMD_MAX_LINES = 6
+_CMD_MAX_CHARS = 400
+
+# Что именно человек разрешает — простыми словами вместо технического текста.
+# Ключ — начало reason из permissions.classify.
+_PLAIN_REASONS = (
+    ("git push в защищённую ветку", "Хочет отправить изменения в главную ветку проекта"),
+    ("git push", "Хочет отправить изменения в общий репозиторий"),
+    ("git reset --hard", "Хочет отменить изменения в файлах проекта"),
+    ("Принудительная git-операция", "Хочет принудительно переключить ветку проекта"),
+    ("Потенциально опасное действие в браузере", "Хочет нажать на сайте что-то важное"),
+    ("Создание Pull Request", "Хочет отправить изменение на проверку в GitHub"),
+    ("Потенциально опасная команда", "Хочет выполнить на сервере команду, которая что-то меняет"),
+)
+
+
+def _plain_reason(reason: str) -> str:
+    for prefix, plain in _PLAIN_REASONS:
+        if reason.startswith(prefix):
+            return plain
+    return "Хочет сделать то, что может что-то изменить"
+
+
+def _confirm_text(ev: dict) -> str:
+    """Запрос подтверждения по-человечески, без жаргона.
+
+    Команда — компактным блоком кода: у такого блока в Telegram есть кнопка
+    «Скопировать». Очень длинная команда обрезается, чтобы сообщение не
+    занимало весь экран телефона.
+    """
+    plain = _plain_reason(str(ev.get("reason") or ""))
+    preview = str(ev.get("preview") or "").strip()
+    text = f"{plain}. Разрешишь?"
+    if preview:
+        lines = preview.split("\n")
+        cut = len(lines) > _CMD_MAX_LINES or len(preview) > _CMD_MAX_CHARS
+        body = "\n".join(lines[:_CMD_MAX_LINES])[:_CMD_MAX_CHARS]
+        if cut:
+            body += "\n…"
+        text += f"\n\n<pre><code>{html.escape(body)}</code></pre>"
+    return text
+
+
 def _media_path(url: str) -> Path | None:
     """Путь к файлу картинки по её URL в API (скриншот браузера или генерация)."""
     try:
@@ -122,6 +176,9 @@ class Gateway:
         # Короткий id для кнопок (callback_data ≤ 64 байт) → (conversation_id, call_id).
         self.pending: dict[str, tuple[str, str]] = {}
         self.busy: dict[str, asyncio.Task] = {}
+        # Сообщения, пришедшие пока агент занят: обрабатываем по очереди, чтобы
+        # ничего не потерять и не писать служебных «ещё работаю».
+        self.queue: dict[str, list[str]] = {}
 
     # --- Цикл опроса -------------------------------------------------------
     async def run(self) -> None:
@@ -169,7 +226,65 @@ class Gateway:
             cmd, _, rest = text.partition(" ")
             await self.command(chat_id, cmd.split("@")[0].lower(), rest.strip())
             return
-        await self.start_agent(chat_id, text)
+        # Простые просьбы («что в задачах», «напомни задачи на завтра») отвечаем
+        # сразу из базы — незачем поднимать агента и лезть в терминал.
+        quick = self.quick_reply(text)
+        if quick is not None:
+            await self.send_markdown(chat_id, quick)
+            return
+        await self.start_agent(chat_id, text, msg.get("message_id"))
+
+    # --- Быстрые ответы без агента -----------------------------------------
+    def quick_reply(self, text: str) -> str | None:
+        """Ответ на простой вопрос своими словами, без запуска модели.
+
+        Задачи и журнал — самые частые вопросы, и раньше на них отвечала модель,
+        которая вместо ответа могла пойти смотреть сервер. Теперь — сразу.
+        Возвращает None, если это не простой вопрос (тогда работает агент).
+        """
+        low = (text or "").lower().strip()
+        if not low:
+            return None
+
+        # Добавление задачи — это тоже не «сложный» запрос, но пусть решает агент:
+        # там нужно вычленить текст задачи.
+        if any(w in low for w in ("запиши задачу", "добавь задачу", "поставь задачу",
+                                  "новая задача", "напомни сделать", "не забудь")):
+            return None
+
+        asks_tasks = (
+            ("задач" in low or "таск" in low or "tasks" in low or "план" in low)
+            and not any(w in low for w in ("отчёт", "отчет", "сделал", "журнал"))
+        )
+        if asks_tasks:
+            tasks = repo.open_tasks()
+            when = ("на завтра" if "завтра" in low
+                    else "на сегодня" if "сегодня" in low else "")
+            if not tasks:
+                return "Открытых задач нет. Скажи «запиши задачу …» — добавлю."
+            head = f"Открытые задачи{(' ' + when) if when else ''} — {len(tasks)}:"
+            lines = [head, ""]
+            # В Telegram длинные тексты нечитаемы — режем по 90 символов.
+            for t in tasks:
+                text = t["text"].strip().replace("\n", " ")
+                short = text if len(text) <= 90 else text[:88].rstrip() + "…"
+                lines.append(f"#{t['id']} {short}")
+            lines += ["", "Сделал что-то — скажи «сделал #номер»."]
+            return "\n".join(lines)
+
+        # «сделал #12» / «закрой 12» — закрываем сразу, без модели.
+        closed = re.search(r"(сделал|закрыл|выполнил|готово)\D{0,10}#?(\d{1,6})", low)
+        if closed:
+            t = repo.complete_task(int(closed.group(2)))
+            if t is None:
+                return (f"Открытой задачи #{closed.group(2)} нет. "
+                        f"Скажи «задачи» — покажу список.")
+            return (f"Закрыл: {t['text']}\n"
+                    f"Осталось открытых: {len(repo.open_tasks())}")
+
+        if any(w in low for w in ("что я сделал", "отчёт за", "отчет за", "журнал работы")):
+            return None        # отчёт формулирует модель, это не быстрый ответ
+        return None
 
     async def command(self, chat_id: str, cmd: str, rest: str) -> None:
         if cmd in ("/start", "/help"):
@@ -360,10 +475,14 @@ class Gateway:
             await self.tg.answer_callback(cq["id"])
 
     # --- Запуск агента -----------------------------------------------------
-    async def start_agent(self, chat_id: str, text: str) -> None:
+    async def start_agent(self, chat_id: str, text: str, message_id: int | None = None) -> None:
         running = self.busy.get(chat_id)
         if running and not running.done():
-            await self.tg.send(chat_id, "⏳ Ещё работаю над прошлым сообщением. /stop — остановить.")
+            # Никаких служебных сообщений. Ставим «песочные часы» на сообщение
+            # пользователя и держим его в очереди — ответит, когда освободится.
+            if message_id:
+                await self.tg.react(chat_id, message_id, "\u23f3")
+            self.queue.setdefault(chat_id, []).append(text)
             return
         # Отдельной задачей: цикл опроса должен принимать нажатия кнопок, пока агент ждёт.
         self.busy[chat_id] = asyncio.create_task(self.run_agent_turn(chat_id, text))
@@ -418,8 +537,8 @@ class Gateway:
                     short = uuid.uuid4().hex[:10]
                     self.pending[short] = (conv_id, ev["id"])
                     await self.tg.send(
-                        chat_id, f"Тут нужно твоё разрешение.\n\n{ev.get('reason', '')}\n{ev.get('preview', '')}".strip(),
-                        buttons=[[("✅ Разрешить", f"c:{short}:1"), ("✖ Отменить", f"c:{short}:0")]])
+                        chat_id, _confirm_text(ev), html=True,
+                        buttons=[[("Разрешить", f"c:{short}:1"), ("Отменить", f"c:{short}:0")]])
                 elif t == "final":
                     final = ev.get("content", "")
                 elif t == "error":
@@ -436,6 +555,13 @@ class Gateway:
             registry.finish(conv_id, run)
         if final.strip():
             await self.send_markdown(chat_id, final)
+        # Если, пока агент работал, пришли ещё сообщения — отвечаем на них.
+        pending = self.queue.get(chat_id) or []
+        if pending:
+            nxt = pending.pop(0)
+            if not pending:
+                self.queue.pop(chat_id, None)
+            self.busy[chat_id] = asyncio.create_task(self.run_agent_turn(chat_id, nxt))
 
     async def send_markdown(self, chat_id: str, text: str) -> None:
         for chunk in split_markdown(text):

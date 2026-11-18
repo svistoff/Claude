@@ -74,6 +74,16 @@ class TelegramClient:
     async def typing(self, chat_id: int | str) -> None:
         await self._call("sendChatAction", chat_id=chat_id, action="typing")
 
+    async def react(self, chat_id: int | str, message_id: int, emoji: str) -> None:
+        """Поставить реакцию на сообщение — тихий сигнал без лишних сообщений.
+
+        Если клиент/версия Bot API не поддерживает реакцию, просто молчим:
+        это удобство, а не часть работы.
+        """
+        await self._call("setMessageReaction", chat_id=str(chat_id),
+                         message_id=message_id,
+                         reaction=[{"type": "emoji", "emoji": emoji}])
+
     async def send_photo(self, chat_id: int | str, path: Path, caption: str = "") -> None:
         with path.open("rb") as f:
             await self.http.post(f"{self.base}/sendPhoto",

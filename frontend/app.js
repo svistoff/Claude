@@ -18,6 +18,7 @@ const state = { csrf: null, project: null, conversationId: null, running: false,
 // ---------- Где работает агент: этот сервер или другой (VPS ↔ компьютер) ------
 const SERVER_KEY = "ai.server";        // JSON {origin, token} — «беру API с другого адреса»
 const STARTUP_KEY = "ai.startup";      // "new" | "resume" — что открывать при запуске
+const STEPS_KEY = "ai.showSteps";      // "1" — показывать служебные шаги инструментов
 const SESSION_KEY = "ai.session";      // признак «это перезагрузка, а не запуск»
 
 function loadServer() {
@@ -275,6 +276,7 @@ async function showApp() {
   await loadSettings();
   renderServerSettings();
   renderStartupSettings();
+  renderDisplaySettings();
   setupInstall();
   await startScreen();
 }
@@ -282,6 +284,12 @@ async function showApp() {
 // ============================================================================
 //  Настройки: где работает агент + что открывать при запуске + установка
 // ============================================================================
+// Служебные шаги (чтение файлов, терминал и т.п.) по умолчанию не показываем:
+// в ленте остаются только ответы агента. Кому нужно — включает в настройках.
+function showSteps() {
+  try { return localStorage.getItem(STEPS_KEY) === "1"; } catch (e) { return false; }
+}
+
 function serverChoices() {
   return [
     { id: "here", label: "Этот сервер (VPS)", note: location.origin, origin: "" },
@@ -346,6 +354,28 @@ async function chooseServer(choice) {
   }
   saveServer({ origin: target, token: null });
   location.reload();
+}
+
+function renderDisplaySettings() {
+  const box = $("#display-list"); if (!box) return;
+  box.textContent = "";
+  const variants = [
+    { steps: false, label: "Только ответы (чисто)" },
+    { steps: true, label: "Показывать шаги работы" },
+  ];
+  variants.forEach((v) => {
+    const b = el("button", "model-row pressable");
+    b.setAttribute("aria-selected", String(showSteps() === v.steps));
+    b.appendChild(el("span", "name", v.label));
+    b.appendChild(el("span", "tick", "✓"));
+    b.addEventListener("click", () => {
+      try { localStorage.setItem(STEPS_KEY, v.steps ? "1" : "0"); } catch (e) {}
+      renderDisplaySettings();
+      // Уже нарисованные шаги в текущей ленте прячем/показываем сразу.
+      document.querySelectorAll("#chat details.tool").forEach((d) => { d.hidden = !showSteps(); });
+    });
+    box.appendChild(b);
+  });
 }
 
 function renderStartupSettings() {
@@ -931,12 +961,39 @@ function newChat(opts = {}) {
 // ============================================================================
 function addUser(text) { $("#chat").appendChild(el("div", "msg user", text)); scrollDown(); }
 function startAssistant() { const m = el("div", "msg assistant"); $("#chat").appendChild(m); state.currentAssistant = m; scrollDown(); return m; }
+// Ответ приходит десятками мелких кусков. Если перерисовывать карточку на
+// каждый кусок, телефон замирает на длинном коде: пересчёт Markdown по всему
+// тексту делает работу квадратичной. Копим текст и рисуем не чаще ~12 раз в
+// секунду, а в конце — обязательно последний вариант (flushAssistantRender).
+let _renderTimer = null, _renderAt = 0;
 function appendAssistant(d) {
   if (!state.currentAssistant) startAssistant();
   const m = state.currentAssistant;
   m._raw = (m._raw || "") + d;
-  m.innerHTML = mdToHtml(m._raw);
-  scrollDown();
+  scheduleAssistantRender(m);
+}
+function scheduleAssistantRender(m) {
+  const now = Date.now();
+  if (now - _renderAt >= 80) { _renderAt = now; renderAssistant(m); return; }
+  if (_renderTimer) return;
+  _renderTimer = setTimeout(() => {
+    _renderTimer = null; _renderAt = Date.now(); renderAssistant(m);
+  }, 80);
+}
+function renderAssistant(m) {
+  if (!m || !m.isConnected) return;
+  // Ленту не дёргаем, если пользователь отлистал вверх читать код.
+  const stick = nearBottom();
+  m.innerHTML = mdToHtml(m._raw || "");
+  if (stick) scrollDown();
+}
+function flushAssistantRender() {
+  if (_renderTimer) { clearTimeout(_renderTimer); _renderTimer = null; }
+  if (state.currentAssistant) { _renderAt = Date.now(); renderAssistant(state.currentAssistant); }
+}
+function nearBottom(px) {
+  const c = $("#chat");
+  return c.scrollHeight - c.scrollTop - c.clientHeight < (px || 120);
 }
 function addNote(t) { $("#chat").appendChild(el("div", "msg system-note", t)); scrollDown(); }
 function addHint(t) { $("#chat").appendChild(el("div", "msg system-note hint", t)); scrollDown(); }
@@ -978,7 +1035,12 @@ function addTool(id, name, preview, args) {
   s.appendChild(el("span", "t-name", toolLabel(name, args, preview) || name || "инструмент"));
   const badge = el("span", "badge run", "…"); s.appendChild(badge);
   d.appendChild(s); const pre = el("pre"); pre.hidden = true; d.appendChild(pre);
-  d._badge = badge; d._pre = pre; $("#chat").appendChild(d); state.toolEls[id] = d; scrollDown(); return d;
+  d._badge = badge; d._pre = pre;
+  // Элемент всегда учитываем (нужен для результата), но в ленту добавляем
+  // только если пользователь просил показывать шаги.
+  state.toolEls[id] = d;
+  if (showSteps()) { $("#chat").appendChild(d); scrollDown(); }
+  return d;
 }
 function setToolResult(id, ok, summary, content, extra) {
   const d = state.toolEls[id]; if (!d) return;
@@ -988,12 +1050,16 @@ function setToolResult(id, ok, summary, content, extra) {
   if (extra && extra.diff) { renderDiff(d._pre, extra.diff); d._pre.hidden = false; }
   else if (body.trim()) { d._pre.textContent = body; d._pre.hidden = false; }
   else { d._pre.hidden = true; }                                    // пустой вывод — не показываем
-  // Скриншот браузера — показываем картинку пользователю.
+  // Скриншот браузера — это результат работы, его показываем всегда, даже когда
+  // служебные шаги скрыты.
   if (extra && extra.screenshot_url && !d._shot) {
     const img = el("img", "tool-shot"); img.loading = "lazy";
     img.addEventListener("click", () => window.open(img.src, "_blank"));
     loadImage(img, extra.screenshot_url);
-    d.appendChild(img); d._shot = true; d.open = true;
+    d._shot = true;
+    if (d.parentNode) { d.open = true; d.appendChild(img); }
+    else { $("#chat").appendChild(img); }
+    scrollDown();
   }
   scrollDown();
 }
@@ -1007,6 +1073,43 @@ function renderDiff(pre, diff) {
   });
 }
 function scrollDown() { const c = $("#chat"); c.scrollTop = c.scrollHeight; }
+
+// ---------- Копирование кода одним нажатием ----------
+// Делегирование: блоки кода перерисовываются на каждом куске ответа, поэтому
+// вешать обработчик на каждую кнопку бессмысленно — ловим клик на ленте.
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) { /* ниже — запасной способ */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch (e) { return false; }
+}
+
+$("#chat").addEventListener("click", async (e) => {
+  const btn = e.target.closest(".copy-code");
+  if (!btn) return;
+  const wrap = btn.closest(".md-code-wrap");
+  const pre = wrap && wrap.querySelector("pre");
+  if (!pre) return;
+  const ok = await copyText(pre.textContent);
+  const was = btn.dataset.label || btn.textContent;
+  btn.dataset.label = was;
+  btn.textContent = ok ? "Скопировано" : "Не получилось";
+  btn.classList.toggle("done", ok);
+  setTimeout(() => { btn.textContent = was; btn.classList.remove("done"); }, 1500);
+});
 
 // ---------- Индикатор «агент думает» ----------
 let thinkingEl = null;
@@ -1037,8 +1140,19 @@ function mdInline(s) {
 function mdToHtml(src) {
   const blocks = [];
   const M = "";
+  // Ответ может прийти недописанным: блок кода ещё не закрыт тремя обратными
+  // кавычками. Раньше такой блок оставался сырым текстом без кнопки
+  // «Копировать» — закрываем его принудительно.
+  const fences = (src.match(/```/g) || []).length;
+  if (fences % 2) src += "\n```";
   src = src.replace(/```(\w*)\n?([\s\S]*?)```/g, (m, lang, code) => {
-    blocks.push('<pre class="md-code"><code>' + escapeHtml(code.replace(/\n$/, "")) + "</code></pre>");
+    // У каждого блока кода — своя панель: язык и кнопка «Копировать».
+    // Код показываем целиком, по высоте не обрезаем: листается сам чат,
+    // иначе на телефоне вложенная прокрутка залипает.
+    blocks.push('<div class="md-code-wrap">'
+      + '<div class="md-code-bar"><span class="md-code-lang">' + escapeHtml(lang || "код") + "</span>"
+      + '<button class="copy-code pressable" type="button" aria-label="Скопировать код">Копировать</button></div>'
+      + '<pre class="md-code"><code>' + escapeHtml(code.replace(/\n$/, "")) + "</code></pre></div>");
     return M + (blocks.length - 1) + M;
   });
   const lines = src.split("\n");
@@ -1231,8 +1345,8 @@ function handleEvent(ev) {
       saveActive(ev.conversation_id, ev.project || state.project);
       break;
     case "text": hideThinking(); appendAssistant(ev.delta); break;
-    case "assistant_message": state.currentAssistant = null; if (state.running) showThinking("думаю…"); break;
-    case "final": state.currentAssistant = null; hideThinking(); break;
+    case "assistant_message": flushAssistantRender(); state.currentAssistant = null; if (state.running) showThinking("думаю…"); break;
+    case "final": flushAssistantRender(); state.currentAssistant = null; hideThinking(); break;
     case "tool_start": addTool(ev.id, ev.name, ev.preview, ev.args); showThinking("работаю…"); break;
     case "tool_result": setToolResult(ev.id, ev.ok, ev.summary, ev.content, ev.extra); if (state.running) showThinking("анализирую результат…"); break;
     case "iteration": if (state.running) showThinking("думаю…"); break;
@@ -1245,7 +1359,7 @@ function handleEvent(ev) {
     case "limit": hideThinking(); addLimitNote(ev.message); break;
     case "error": hideThinking(); addNote("Ошибка: " + ev.message); break;
     case "ping": break;
-    case "end": state.finished = true; hideThinking(); setRunning(false); break;
+    case "end": flushAssistantRender(); state.finished = true; hideThinking(); setRunning(false); break;
   }
 }
 function setRunning(v) {
