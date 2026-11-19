@@ -24,6 +24,7 @@ from ..agent.session import persist_delta
 from ..config import get_app_config, get_settings
 from ..database import repo
 from ..llm import get_provider
+from ..mentor.tasks_view import one_line
 from ..tools.base import ToolContext
 from .client import TelegramClient, redact
 from .format import md_to_html, split_markdown
@@ -264,12 +265,12 @@ class Gateway:
                 return "Открытых задач нет. Скажи «запиши задачу …» — добавлю."
             head = f"Открытые задачи{(' ' + when) if when else ''} — {len(tasks)}:"
             lines = [head, ""]
-            # В Telegram длинные тексты нечитаемы — режем по 90 символов.
+            # Одна задача — одна строка: название и последний статус.
+            # (Раньше резали первые 90 символов длинного текста — в них была
+            #  вся история заметок, а не то, где задача сейчас.)
             for t in tasks:
-                text = t["text"].strip().replace("\n", " ")
-                short = text if len(text) <= 90 else text[:88].rstrip() + "…"
-                lines.append(f"#{t['id']} {short}")
-            lines += ["", "Сделал что-то — скажи «сделал #номер»."]
+                lines.append("• " + one_line(t))
+            lines += ["", "Сделал что-то — скажи «сделал #номер». Прогресс — «по #2 скелеты готовы»."]
             return "\n".join(lines)
 
         # «сделал #12» / «закрой 12» — закрываем сразу, без модели.
@@ -279,7 +280,7 @@ class Gateway:
             if t is None:
                 return (f"Открытой задачи #{closed.group(2)} нет. "
                         f"Скажи «задачи» — покажу список.")
-            return (f"Закрыл: {t['text']}\n"
+            return (f"Закрыл: {one_line(t, with_id=False)}\n"
                     f"Осталось открытых: {len(repo.open_tasks())}")
 
         if any(w in low for w in ("что я сделал", "отчёт за", "отчет за", "журнал работы")):
@@ -307,7 +308,7 @@ class Gateway:
         elif cmd == "/tasks":
             tasks = repo.open_tasks()
             await self.tg.send(chat_id, ("Открытые задачи:\n" + "\n".join(
-                f"#{t['id']} {t['text']}" for t in tasks) + "\n\nСделал — /done N · план — /plan")
+                "• " + one_line(t) for t in tasks) + "\n\nСделал — /done N · план — /plan")
                 if tasks else "Открытых задач нет. Просто напиши: «запиши задачу …»")
         elif cmd == "/report":
             await self.cmd_report(chat_id, rest)
@@ -338,7 +339,8 @@ class Gateway:
             await self.tg.send(chat_id, f"Открытой задачи #{num} нет. /tasks — список.")
             return
         mark = "Сделал" if done else "Убрал"
-        await self.tg.send(chat_id, f"{mark}: {t['text']}\nОсталось открытых: {len(repo.open_tasks())}")
+        await self.tg.send(chat_id, f"{mark}: {one_line(t, with_id=False)}\n"
+                                    f"Осталось открытых: {len(repo.open_tasks())}")
 
     # --- Отчёты о работе ---------------------------------------------------
     async def cmd_wlog(self, chat_id: str, days: int) -> None:
@@ -375,7 +377,7 @@ class Gateway:
         await self.tg.typing(chat_id)
         material = "\n".join(f"- {e['created_at'][:10]}: {e['text']}" for e in entries)
         open_tasks = repo.open_tasks()
-        pending = "\n".join(f"- #{t['id']} {t['text']}" for t in open_tasks[:12])
+        pending = "\n".join("- " + one_line(t) for t in open_tasks[:12])
         prompt = (
             f"Составь отчёт о работе за {days} дней для шефа.\n"
             f"Пиши простым человеческим языком, как будто рассказываешь коллеге. "

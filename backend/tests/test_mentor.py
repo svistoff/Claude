@@ -78,11 +78,33 @@ def test_scheduler_skips_disabled_telegram(monkeypatch):
 
 
 def test_evening_summary_lists_done_and_open():
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
     for t in repo.open_tasks():
         repo.delete_task(t["id"])
     a = repo.add_task("сделанная")
     repo.add_task("висящая")
     repo.complete_task(a["id"])
-    text = scheduler.evening_summary(datetime.now(timezone.utc) + __import__("datetime").timedelta(hours=3))
-    assert "Сделано: сделанная" in text and "висящая" in text
+    text = scheduler.evening_summary(datetime.now(timezone.utc) + timedelta(hours=3))
+    assert "✅ Сделано — 1" in text and "• сделанная" in text
+    assert "📋 В работе — 1" in text and "#2 висящая" in text
+
+
+def test_evening_summary_one_task_per_line_with_last_status():
+    """Итог дня: каждая задача — отдельная строка и только последний статус."""
+    from datetime import datetime, timedelta, timezone
+    for t in repo.open_tasks():
+        repo.delete_task(t["id"])
+    repo.add_task("Доделать журнал ЕКБ ГИД — написана статья — накидал скелеты статей "
+                  "— доделать иллюстрации [приоритет: urgent]")
+    repo.add_task("Поправить анкеты салонов")
+    text = scheduler.evening_summary(datetime.now(timezone.utc) + timedelta(hours=3))
+    # Секция «В работе» — по строке на задачу, без склейки через «;».
+    work = text.split("📋 В работе", 1)[1]
+    lines = [ln for ln in work.split("\n") if ln.startswith("• ")]
+    assert len(lines) == 2, lines
+
+    journal = next(ln for ln in lines if "журнал" in ln.lower())
+    assert "доделать иллюстрации" in journal        # последний статус
+    assert "написана статья" not in journal         # промежуточные не тащим
+    assert "[" not in journal                       # служебные метки убраны
+    assert len(journal) < 180

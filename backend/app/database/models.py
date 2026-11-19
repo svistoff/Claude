@@ -130,7 +130,12 @@ class Task(Base):
     __tablename__ = "tasks"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # text — что надо сделать (название, без истории правок).
     text: Mapped[str] = mapped_column(Text)
+    # note — последний статус: «скелеты готовы, доделать картинки». Хранится
+    # отдельно, а не дописывается в text: иначе к вечеру в задаче набегает
+    # история за неделю и отчёт превращается в простыню.
+    note: Mapped[str] = mapped_column(Text, default="")
     done: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     done_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

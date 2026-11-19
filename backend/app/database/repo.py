@@ -363,15 +363,30 @@ def _msg_dict(m: Message) -> dict[str, Any]:
 # --- Личные задачи (входящие) ----------------------------------------------
 
 def _task_dict(t: Task) -> dict[str, Any]:
-    return {"id": t.id, "text": t.text, "done": t.done,
+    return {"id": t.id, "text": t.text, "note": t.note or "", "done": t.done,
             "created_at": t.created_at.isoformat(),
             "done_at": t.done_at.isoformat() if t.done_at else None}
 
 
-def add_task(text: str) -> dict:
+def add_task(text: str, note: str = "") -> dict:
     with get_session() as db:
-        t = Task(text=text.strip()[:2000])
+        t = Task(text=text.strip()[:2000], note=(note or "").strip()[:1000])
         db.add(t)
+        db.commit()
+        return _task_dict(t)
+
+
+def set_task_note(task_id: int, note: str) -> dict | None:
+    """Записать последний статус задачи (перезаписывает предыдущий).
+
+    Статус живёт отдельно от text: в отчёте нужен только он, а не история
+    всех промежуточных результатов.
+    """
+    with get_session() as db:
+        t = db.get(Task, task_id)
+        if t is None:
+            return None
+        t.note = (note or "").strip()[:1000]
         db.commit()
         return _task_dict(t)
 

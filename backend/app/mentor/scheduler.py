@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from ..config import get_app_config
 from ..database import repo
 from . import advisor, telegram
+from . import tasks_view
 
 _task: asyncio.Task | None = None
 
@@ -69,6 +70,13 @@ async def tick() -> None:
 
 
 def evening_summary(now_local: datetime) -> str:
+    """Итог дня: одна задача — одна строка, у каждой только последний статус.
+
+    Раньше задачи склеивались через «; » вместе со всей историей заметок, и
+    сообщение превращалось в сплошную простыню («— написана статья — 16 ноября
+    — накидал скелеты — завтра продолжить»). Теперь берём название и ПОСЛЕДНЮЮ
+    заметку: «#2 Журнал ЕКБ ГИД — накидал скелеты, доделать иллюстрации».
+    """
     offset = get_app_config().mentor.tz_offset_hours
     day_start_utc = (now_local.replace(hour=0, minute=0, second=0, microsecond=0)
                      - timedelta(hours=offset)).replace(tzinfo=None)
@@ -76,13 +84,16 @@ def evening_summary(now_local: datetime) -> str:
     left = repo.open_tasks()
     if not done and not left:
         return ""
-    lines = ["🌙 Итог дня"]
+
+    lines = [f"🌙 Итог дня · {tasks_view.date_label(now_local)}"]
     if done:
-        lines.append("✅ Сделано: " + "; ".join(t["text"] for t in done))
+        lines += ["", f"✅ Сделано — {len(done)}"]
+        lines += [f"• {tasks_view.one_line(t, with_id=False)}" for t in done]
     if left:
-        lines.append("📋 Открыто: " + "; ".join(f"#{t['id']} {t['text']}" for t in left[:10]))
-        lines.append("Закрой сделанное: /done N. Утром снова разложу по приоритетам.")
-    return "\n".join(lines)
+        lines += ["", f"📋 В работе — {len(left)}"]
+        lines += [f"• {tasks_view.one_line(t)}" for t in left]
+        lines += ["", "Закрыл — /done N. Утром разложу по приоритетам."]
+    return tasks_view.fit("\n".join(lines))
 
 
 async def _loop() -> None:

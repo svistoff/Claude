@@ -53,6 +53,12 @@ def _migrate(engine) -> None:
         if "folder_id" not in cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE conversations ADD COLUMN folder_id VARCHAR(32)"))
+    if "tasks" in insp.get_table_names():
+        cols = {c["name"] for c in insp.get_columns("tasks")}
+        if "note" not in cols:
+            # Последний статус задачи — отдельно от текста (см. models.Task).
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN note TEXT DEFAULT ''"))
 
 
 def get_session() -> Session:

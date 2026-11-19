@@ -195,16 +195,20 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "tasks",
-            "description": ("Личные задачи пользователя (входящие). action: add (записать задачу text), "
+            "description": ("Личные задачи пользователя (входящие). action: add (новая задача — text), "
+                            "note (последний статус задачи — task_id и text: «скелеты готовы, доделать "
+                            "картинки»; перезаписывает прошлый статус, историю не копит), "
                             "list (открытые задачи), done (отметить выполненной task_id), drop (удалить "
                             "task_id). Используй, когда просят «запиши задачу», «что у меня в задачах», "
-                            "«я сделал #3»."),
+                            "«я сделал #3», «по задаче #2 сделал скелеты, остались картинки» "
+                            "(это note, а не новая задача и не дописывание в название)."),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["add", "list", "done", "drop"]},
-                    "text": {"type": "string", "description": "Текст задачи (для add)"},
-                    "task_id": {"type": "integer", "description": "Номер задачи (для done/drop)"},
+                    "action": {"type": "string", "enum": ["add", "note", "list", "done", "drop"]},
+                    "text": {"type": "string",
+                             "description": "Текст задачи (для add) или последний статус (для note)"},
+                    "task_id": {"type": "integer", "description": "Номер задачи (для note/done/drop)"},
                 },
                 "required": ["action"],
             },

@@ -45,7 +45,10 @@
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { height: 100%; }
+/* Прокрутка только внутри ленты и листов. Документ не скроллим: иначе Chrome на
+   телефоне при жесте подтягивает страницу, шапка с кнопками (☰, Git, ⚙) и
+   композер уезжают за край экрана — «кнопки пропали». */
+html, body { height: 100%; overflow: hidden; }
 body {
   margin: 0;
   background: var(--bg);
@@ -132,7 +135,9 @@ button:active, .pressable:active { transform: scale(0.97); }
 
 /* Лента диалога */
 .chat {
-  flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  flex: 1; min-height: 0;               /* иначе лента распирает колонку и «съедает» шапку */
+  overflow-y: auto; overscroll-behavior-y: contain;   /* жест не прокидывается на страницу */
+  -webkit-overflow-scrolling: touch;
   padding: 16px 14px 10px; display: flex; flex-direction: column; gap: 12px;
   /* без scroll-behavior: smooth — иначе автопрокрутка «борется» с пальцем */
 }
