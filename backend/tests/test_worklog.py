@@ -36,14 +36,16 @@ def _clean():
 
 # --- Инструмент worklog -------------------------------------------------------
 
-def test_add_work_logs_with_current_project(tmp_path):
+def test_add_work_is_not_tied_to_project(tmp_path):
+    """Журнал работы личный: проект из чата к записи не приклеивается."""
     _clean()
     r = worklog_tool(_ctx(tmp_path, "fuckwell-crm"), "add", "починил звонки")
     assert r.ok, r.content
     assert "починил звонки" in r.content
+    assert "проект" not in r.content
     entries = repo.recent_work()
     assert entries and entries[0]["text"] == "починил звонки"
-    assert entries[0]["project"] == "fuckwell-crm"
+    assert entries[0]["project"] is None
     assert entries[0]["source"] == "owner"
 
 

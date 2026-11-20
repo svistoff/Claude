@@ -45,13 +45,12 @@ def worklog_tool(
         body = (text or "").strip()
         if not body:
             return ToolResult(False, "Пустой текст записи.", summary="worklog: empty")
-        # Проект по умолчанию — текущий, если он есть в контексте.
-        proj = project or (ctx.project_name if ctx.project_name not in ("", "-") else None)
-        entry = repo.add_work(body[:MAX_TEXT], project=proj, source="owner")
+        # Журнал работы — личный, не привязан к проектам: запись никогда
+        # не наследует проект из чата, где владелец её попросил записать.
+        entry = repo.add_work(body[:MAX_TEXT], project=None, source="owner")
         return ToolResult(
             True,
-            f"Записал в журнал работы: {entry['text']}"
-            + (f" (проект: {entry['project']})" if entry.get("project") else ""),
+            f"Записал в журнал работы: {entry['text']}",
             summary=f"worklog: +{entry['id']}",
         )
 
