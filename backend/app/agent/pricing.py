@@ -13,13 +13,16 @@ from .runtime import Usage
 
 # Приблизительные тарифы (USD за 1M токенов) для каталога моделей — fallback,
 # если в config.yaml не заданы точные. Для не-DeepSeek пиковых часов нет.
+# Цены OpenRouter — из их публичного /api/v1/models (проверено 21.11.2026).
 DEFAULT_RATES: dict[str, dict] = {
     "deepseek-flash":  {"input": 0.15, "input_cache_hit": 0.003, "output": 0.60},
     "deepseek-v4-pro": {"input": 0.66, "input_cache_hit": 0.022, "output": 1.98},
     "gpt-5":           {"input": 1.25, "input_cache_hit": 0.0, "output": 10.0},
     "gpt-5-mini":      {"input": 0.25, "input_cache_hit": 0.0, "output": 2.0},
-    "anthropic/claude-sonnet-5-5": {"input": 2.0, "input_cache_hit": 0.0, "output": 10.0},
-    "anthropic/claude-opus-5-5":   {"input": 4.0, "input_cache_hit": 0.0, "output": 20.0},
+    "anthropic/claude-opus-5.5":   {"input": 4.0, "input_cache_hit": 0.0, "output": 20.0},
+    "anthropic/claude-sonnet-5.5": {"input": 2.0, "input_cache_hit": 0.0, "output": 10.0},
+    "anthropic/claude-haiku-5.5":  {"input": 0.10, "input_cache_hit": 0.0, "output": 0.50},
+    "google/gemini-3.1-pro-preview": {"input": 2.0, "input_cache_hit": 0.0, "output": 12.0},
     "google/gemini-2.5-pro":       {"input": 1.25, "input_cache_hit": 0.0, "output": 10.0},
 }
 

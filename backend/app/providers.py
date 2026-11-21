@@ -20,13 +20,18 @@ PROVIDERS: dict[str, dict] = {
 }
 
 # Встроенный каталог. Модель появляется в переключателе, если задан ключ провайдера.
+# ID моделей OpenRouter — строго как в их каталоге (https://openrouter.ai/models):
+# версия через точку («claude-sonnet-5.5»), иначе запрос падает с 400.
+# Цены — из их публичного /api/v1/models, USD за 1M токенов (проверено 21.11.2026).
 DEFAULT_CATALOG: list[dict] = [
     {"id": "deepseek-flash",  "provider": "deepseek",   "label": "DeepSeek Flash"},
     {"id": "deepseek-v4-pro", "provider": "deepseek",   "label": "DeepSeek V4 Pro"},
     {"id": "gpt-5",           "provider": "openai",     "label": "GPT-5"},
     {"id": "gpt-5-mini",      "provider": "openai",     "label": "GPT-5 mini"},
-    {"id": "anthropic/claude-sonnet-5-5", "provider": "openrouter", "label": "Claude Sonnet 5.5"},
-    {"id": "anthropic/claude-opus-5-5",   "provider": "openrouter", "label": "Claude Opus 5.5"},
+    {"id": "anthropic/claude-opus-5.5",   "provider": "openrouter", "label": "Claude Opus 5.5"},
+    {"id": "anthropic/claude-sonnet-5.5", "provider": "openrouter", "label": "Claude Sonnet 5.5"},
+    {"id": "anthropic/claude-haiku-5.5",  "provider": "openrouter", "label": "Claude Haiku 5.5"},
+    {"id": "google/gemini-3.1-pro-preview", "provider": "openrouter", "label": "Gemini 3.1 Pro"},
     {"id": "google/gemini-2.5-pro",       "provider": "openrouter", "label": "Gemini 2.5 Pro"},
 ]
 

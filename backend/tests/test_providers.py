@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from app import providers
 from app.config import get_settings
 
@@ -20,7 +22,27 @@ def test_models_without_key_are_hidden():
     assert not settings.openrouter_api_key
     ids = providers.available_model_ids()
     assert "gpt-5" not in ids
-    assert "anthropic/claude-opus-5-5" not in ids
+    assert "anthropic/claude-opus-5.5" not in ids
+
+
+def test_catalog_ids_have_no_typos():
+    """ID OpenRouter — версия через точку («claude-sonnet-5.5»).
+
+    С дефисом («claude-sonnet-5-5») такого слага в их каталоге нет, и выбор
+    модели падал бы с 400 уже в момент разговора.
+    """
+    for m in providers.DEFAULT_CATALOG:
+        if m["provider"] != "openrouter":
+            continue
+        assert re.fullmatch(r"[a-z0-9-]+/[a-z0-9.\-]+", m["id"]), m["id"]
+        assert not re.search(r"-\d+-\d+$", m["id"]), f"дефис вместо точки: {m['id']}"
+
+
+def test_every_catalog_model_has_rates():
+    """У каждой модели каталога есть тариф — иначе стоимость в чате считается по нулям."""
+    from app.agent import pricing
+    for m in providers.DEFAULT_CATALOG:
+        assert m["id"] in pricing.DEFAULT_RATES, m["id"]
 
 
 def test_resolve_deepseek_connection():
