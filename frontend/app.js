@@ -1432,8 +1432,15 @@ function showUsage(u) {
 // ---------- Подтверждение ----------
 function showConfirm(ev) {
   pendingCallId = ev.id;
-  $("#confirm-reason").textContent = ev.reason || "";
-  $("#confirm-command").textContent = ev.preview || ev.name;
+  // Показываем ЧТО произойдёт обычными словами. Команда (код) — под спойлером,
+  // чтобы человек не пугался незнакомого текста, но мог посмотреть.
+  const human = (ev.human || ev.reason || "Выполнить действие на сервере.");
+  $("#confirm-reason").textContent = human;
+  const box = $("#confirm-code-box");
+  const pre = $("#confirm-command");
+  const hasCode = !!(ev.preview && ev.preview.trim() && ev.preview.trim() !== ev.name);
+  if (pre) pre.textContent = hasCode ? ev.preview : "";
+  if (box) { box.hidden = !hasCode; box.open = false; }
   showDialog($("#confirm-dialog"));
 }
 async function resolveConfirm(approved) {

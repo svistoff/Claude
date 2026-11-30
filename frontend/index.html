@@ -162,8 +162,11 @@
   <!-- Диалог подтверждения опасного действия -->
   <div id="confirm-dialog" class="dialog" hidden>
     <div class="d-title">⚠️ Требуется подтверждение</div>
-    <div id="confirm-reason" class="muted" style="margin-top:6px;"></div>
-    <pre id="confirm-command" class="cmd"></pre>
+    <div id="confirm-reason" class="confirm-human" style="margin-top:6px;"></div>
+    <details id="confirm-code-box" class="cmd-details" hidden>
+      <summary>Показать команду</summary>
+      <pre id="confirm-command" class="cmd"></pre>
+    </details>
     <div class="sheet-actions">
       <button id="confirm-cancel" class="btn-ghost pressable">Отменить</button>
       <button id="confirm-allow" class="btn-accent pressable">Разрешить</button>

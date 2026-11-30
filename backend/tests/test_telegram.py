@@ -380,8 +380,19 @@ def test_dangerous_action_confirmed_by_button(gw, monkeypatch, tmp_path):
             await asyncio.sleep(0.01)
         assert gw.pending, "агент не запросил подтверждение"
         confirm = next(m for m in gw.tg.sent if m["buttons"])
-        assert "rm -rf" in confirm["text"]
+        # Человеку показываем описание словами, а не код команды.
+        assert "Удалить папку" in confirm["text"]
+        assert "rm -rf" not in confirm["text"]
+        # Код доступен по отдельной кнопке «Показать команду».
+        labels = [b[0] for row in confirm["buttons"] for b in row]
+        assert any("Показать команду" in l for l in labels)
         short = next(iter(gw.pending))
+        code_cb = next(b[1] for row in confirm["buttons"] for b in row
+                       if "Показать команду" in b[0])
+        await gw.handle_callback({"id": "cb0", "data": code_cb,
+                                  "message": {"chat": {"id": int(OWNER)}, "message_id": 1,
+                                              "text": confirm["text"]}})
+        assert "rm -rf" in gw.tg.texts()[-1]
         await gw.handle_callback({"id": "cb", "data": f"c:{short}:1",
                                   "message": {"chat": {"id": int(OWNER)}, "message_id": 1,
                                               "text": confirm["text"]}})

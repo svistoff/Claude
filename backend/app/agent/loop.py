@@ -108,7 +108,8 @@ async def run_agent(
 
             if decision.action == permissions.BLOCK:
                 yield {"type": "blocked", "id": tc.id, "name": tc.name,
-                       "reason": decision.reason, "preview": decision.preview}
+                       "reason": decision.reason, "preview": decision.preview,
+                       "human": decision.human}
                 _append_tool_result(history, tc.id,
                                     f"ЗАБЛОКИРОВАНО политикой безопасности: {decision.reason}")
                 continue
@@ -118,7 +119,8 @@ async def run_agent(
                 # из UI не пришёл раньше, чем появится ожидание (гонка).
                 fut = run.create_confirmation(tc.id)
                 yield {"type": "confirm_required", "id": tc.id, "name": tc.name,
-                       "preview": decision.preview, "reason": decision.reason}
+                       "preview": decision.preview, "reason": decision.reason,
+                       "human": decision.human}
                 approved = await _await_confirmation(fut)
                 if not approved:
                     yield {"type": "tool_result", "id": tc.id, "name": tc.name,

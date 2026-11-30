@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..config import AppConfig
+from . import humanize
 
 ALLOW = "allow"
 CONFIRM = "confirm"
@@ -21,8 +22,9 @@ BLOCK = "block"
 @dataclass
 class Decision:
     action: str          # allow | confirm | block
-    reason: str = ""
-    preview: str = ""     # что именно подтверждать (команда), показывается в UI
+    reason: str = ""      # почему спрашиваем (коротко)
+    preview: str = ""     # техническая команда — по кнопке «Показать команду»
+    human: str = ""       # что произойдёт, обычными словами (основной текст)
 
 
 def _command_preview(name: str, args: dict[str, Any]) -> str:
@@ -37,6 +39,18 @@ def _command_preview(name: str, args: dict[str, Any]) -> str:
 
 
 def classify(name: str, args: dict[str, Any], config: AppConfig) -> Decision:
+    """Классифицировать действие и сразу добавить человеческое описание.
+
+    Описание заполняется здесь, в одном месте: любой новый путь внутри
+    _classify() автоматически получает понятный текст для пользователя.
+    """
+    decision = _classify(name, args, config)
+    if not decision.human:
+        decision.human = humanize.describe(name, args, reason=decision.reason)
+    return decision
+
+
+def _classify(name: str, args: dict[str, Any], config: AppConfig) -> Decision:
     policy = config.terminal_policy
 
     # Терминал: проверяем blocked/confirm по подстрокам.

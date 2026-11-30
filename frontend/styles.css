@@ -473,6 +473,15 @@ textarea.mentor-input { resize: vertical; font-family: var(--font-ui); }
   margin: 12px 0 0; padding: 12px; border-radius: 8px; background: var(--code-bg);
   border: 1px solid var(--border-strong); overflow-x: auto; font: 13px/1.5 var(--font-mono);
 }
+/* Человеческое описание действия: обычный текст, читается легко. */
+.dialog .confirm-human { font: 15px/1.5 var(--font-ui); color: var(--text); }
+/* Техническая команда — свёрнута: человеку она не нужна, но доступна. */
+.dialog .cmd-details { margin-top: 12px; }
+.dialog .cmd-details summary {
+  cursor: pointer; font: 13px var(--font-ui); color: var(--muted);
+  padding: 6px 0; user-select: none;
+}
+.dialog .cmd-details summary:hover { color: var(--text); }
 
 /* Git tabs */
 .tabs { display: flex; gap: 6px; background: var(--surface-2); border: 1px solid var(--border);

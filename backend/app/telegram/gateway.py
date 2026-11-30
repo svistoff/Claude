@@ -179,12 +179,17 @@ def _plain_reason(reason: str) -> str:
 
 
 def _confirm_text(ev: dict) -> str:
-    """Запрос подтверждения по-человечески, без жаргона.
+    """Запрос подтверждения по-человечески, без жаргона и без кода.
 
-    Команда — компактным блоком кода: у такого блока в Telegram есть кнопка
-    «Скопировать». Очень длинная команда обрезается, чтобы сообщение не
-    занимало весь экран телефона.
+    Пользователь не программист: команда ему ничего не говорит, поэтому
+    показываем описание последствий обычными словами. Сам код доступен по
+    кнопке «Показать команду» — если захочется посмотреть.
     """
+    human = str(ev.get("human") or "").strip()
+    if human:
+        return f"Нужно твоё разрешение.\n\n{html.escape(human)}\n\nРазрешишь?"
+
+    # Запасной вариант: старое поведение (повод + команда блоком).
     plain = _plain_reason(str(ev.get("reason") or ""))
     preview = str(ev.get("preview") or "").strip()
     text = f"{plain}. Разрешишь?"
@@ -196,6 +201,19 @@ def _confirm_text(ev: dict) -> str:
             body += "\n…"
         text += f"\n\n<pre><code>{html.escape(body)}</code></pre>"
     return text
+
+
+def _command_text(ev: dict) -> str:
+    """Текст по кнопке «Показать команду»: что именно будет выполнено."""
+    preview = str(ev.get("preview") or "").strip()
+    if not preview:
+        return "Тут нет отдельной команды — действие выполняется инструментом агента."
+    lines = preview.split("\n")
+    cut = len(lines) > _CMD_MAX_LINES or len(preview) > _CMD_MAX_CHARS
+    body = "\n".join(lines[:_CMD_MAX_LINES])[:_CMD_MAX_CHARS]
+    if cut:
+        body += "\n…"
+    return f"Вот что выполнится:\n\n<pre><code>{html.escape(body)}</code></pre>"
 
 
 def _media_path(url: str) -> Path | None:
@@ -220,6 +238,8 @@ class Gateway:
         self.owner = str(owner_chat_id or "")
         # Короткий id для кнопок (callback_data ≤ 64 байт) → (conversation_id, call_id).
         self.pending: dict[str, tuple[str, str]] = {}
+        # Тексты «Показать команду» для запросов подтверждения (по тому же short).
+        self.commands: dict[str, str] = {}
         self.busy: dict[str, asyncio.Task] = {}
         # Сообщения, пришедшие пока агент занят: обрабатываем по очереди, чтобы
         # ничего не потерять и не писать служебных «ещё работаю».
@@ -457,12 +477,17 @@ class Gateway:
         if kind == "c":  # подтверждение действия агента
             short, _, verdict = arg.partition(":")
             target = self.pending.pop(short, None)
+            self.commands.pop(short, None)
             ok = bool(target) and registry.confirm(target[0], target[1], verdict == "1")
             note = ("✅ Разрешено" if verdict == "1" else "✖ Отменено") if ok else "Уже неактуально"
             await self.tg.answer_callback(cq["id"], note)
             mid = cq.get("message", {}).get("message_id")
             if mid:
                 await self.tg.edit(chat_id, mid, (cq["message"].get("text") or "") + f"\n\n{note}")
+        elif kind == "v":  # «Показать команду» — технические детали по запросу
+            await self.tg.answer_callback(cq["id"])
+            await self.tg.send(chat_id, self.commands.get(arg, "Команда уже неактуальна."),
+                               html=True)
         elif kind == "p":
             projects = [p for p in projects_store.all_projects() if p["available"]]
             await self.tg.answer_callback(cq["id"])
@@ -542,9 +567,12 @@ class Gateway:
                 elif t == "confirm_required":
                     short = uuid.uuid4().hex[:10]
                     self.pending[short] = (conv_id, ev["id"])
+                    # Запоминаем код: покажем его только по кнопке «Показать команду».
+                    self.commands[short] = _command_text(ev)
                     await self.tg.send(
                         chat_id, _confirm_text(ev), html=True,
-                        buttons=[[("Разрешить", f"c:{short}:1"), ("Отменить", f"c:{short}:0")]])
+                        buttons=[[("Разрешить", f"c:{short}:1"), ("Отменить", f"c:{short}:0")],
+                                 [("Показать команду", f"v:{short}")]])
                 elif t == "final":
                     final = ev.get("content", "")
                 elif t == "error":
