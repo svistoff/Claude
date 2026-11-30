@@ -93,9 +93,17 @@ class FakeTG:
         self.photos: list[Path] = []
         self.reactions: list[tuple[int, str]] = []
 
-    async def send(self, chat_id, text, html=False, buttons=None):
-        self.sent.append({"chat": str(chat_id), "text": text, "html": html, "buttons": buttons})
+    async def send(self, chat_id, text, html=False, buttons=None, keyboard=None):
+        self.sent.append({"chat": str(chat_id), "text": text, "html": html,
+                          "buttons": buttons, "keyboard": keyboard})
         return len(self.sent)
+
+    async def remove_keyboard(self, chat_id, text="Меню убрано."):
+        self.sent.append({"chat": str(chat_id), "text": text, "removed_keyboard": True})
+
+    async def set_my_commands(self, commands):
+        self.commands = list(commands)
+        return True
 
     async def react(self, chat_id, message_id, emoji):
         self.reactions.append((message_id, emoji))
@@ -239,57 +247,78 @@ def test_watched_result_is_not_sent(monkeypatch):
     assert sent == []                               # смотрели в вебе — не дублируем
 
 
-# --- Быстрые ответы без агента (как раньше /tasks) ---------------------------
+# --- Разговор идёт через агента; меню — кнопками ---------------------------
 
-def test_tasks_question_answered_without_agent(gw, monkeypatch):
-    """«напомни задачи на завтра» → список задач сразу, без модели и терминала."""
-    repo.add_task("позвонить в банк")
-    repo.add_task("проверить тесты")
-
+def _no_agent(monkeypatch, gw):
+    """Перехватить запуск агента и вернуть список переданных ему текстов."""
     started: list[str] = []
 
     async def fake_start(chat_id, text, message_id=None):
         started.append(text)
 
     monkeypatch.setattr(gw, "start_agent", fake_start)
-    asyncio.run(gw.handle_message(msg("Напомни мне задачи на завтра")))
-
-    assert started == []                    # агент не запускался (и терминал не звали)
-    text = gw.tg.sent[-1]["text"]
-    assert "позвонить в банк" in text and "проверить тесты" in text
-    assert "на завтра" in text
+    return started
 
 
-@pytest.mark.parametrize("question", [
-    "что в задачах", "мои задачи", "покажи задачи", "какие задачи",
-    "задачи", "план на завтра", "tasks",
+@pytest.mark.parametrize("text", [
+    "Напомни мне задачи на завтра",
+    "что в задачах",
+    "запиши задачу: купить хлеб",
+    "сегодня поправил бота с розыгрышами, запиши в итоги дня",
+    "что я сделал за неделю",
+    "перезапусти сервис",
 ])
-def test_tasks_variants_answered_quickly(gw, question):
-    repo.add_task("тестовая задача")
-    assert gw.quick_reply(question) is not None
+def test_any_text_goes_to_agent(gw, monkeypatch, text):
+    """Никакого перехвата по словам: всё, что не команда, понимает агент."""
+    started = _no_agent(monkeypatch, gw)
+    asyncio.run(gw.handle_message(msg(text)))
+    assert started == [text]
 
 
-def test_add_task_goes_to_agent(gw):
-    """Добавление задачи — не быстрый ответ: там нужно вычленить текст."""
-    assert gw.quick_reply("запиши задачу: купить хлеб") is None
-    assert gw.quick_reply("добавь задачу позвонить маме") is None
+def test_menu_commands_do_not_call_agent(gw, monkeypatch):
+    """/tasks и другие команды (в т.ч. нажатые кнопки) обрабатываются без модели."""
+    started = _no_agent(monkeypatch, gw)
+    repo.add_task("позвонить в банк")
+    asyncio.run(gw.handle_message(msg("/tasks")))
+    assert started == []
+    assert "позвонить в банк" in gw.tg.sent[-1]["text"]
 
 
-def test_close_task_by_phrase(gw):
-    t = repo.add_task("старая задача")
-    answer = gw.quick_reply(f"сделал #{t['id']}")
-    assert answer and "Закрыл" in answer
-    # Закрыта именно эта задача (в базе могут быть задачи из других тестов).
-    assert t["id"] not in {x["id"] for x in repo.open_tasks()}
+def test_help_shows_menu_keyboard(gw):
+    asyncio.run(gw.handle_message(msg("/start")))
+    assert gw.tg.sent[-1].get("keyboard"), "ожидались кнопки меню"
 
 
-def test_report_goes_to_agent(gw):
-    """Отчёт формулирует модель — это не быстрый ответ."""
-    assert gw.quick_reply("что я сделал за неделю") is None
+def test_menu_command_shows_keyboard(gw):
+    asyncio.run(gw.handle_message(msg("/menu")))
+    assert gw.tg.sent[-1].get("keyboard")
 
 
-def test_unknown_question_goes_to_agent(gw):
-    assert gw.quick_reply("перезапусти сервис") is None
+def test_hide_removes_keyboard(gw):
+    asyncio.run(gw.handle_message(msg("/hide")))
+    assert gw.tg.sent[-1].get("removed_keyboard") is True
+
+
+def test_menu_buttons_are_valid_commands(gw):
+    """Каждая кнопка меню — команда, которую умеет обрабатывать бот."""
+    from app.telegram.gateway import BOT_COMMANDS, MENU_KEYBOARD
+
+    known = {c for c, _ in BOT_COMMANDS}
+    for row in MENU_KEYBOARD:
+        for item in row:
+            assert item.startswith("/"), item
+            assert item[1:] in known, f"кнопка {item} не описана в BOT_COMMANDS"
+
+
+def test_bot_commands_are_telegram_safe():
+    """Telegram принимает только латиницу/цифры/подчёркивание и описание ≤ 256."""
+    import re as _re
+    from app.telegram.gateway import BOT_COMMANDS
+
+    for cmd, desc in BOT_COMMANDS:
+        assert _re.fullmatch(r"[a-z0-9_]{1,32}", cmd), cmd
+        assert len(desc) <= 256, cmd
+        assert desc.strip(), cmd
 
 
 def run(coro):

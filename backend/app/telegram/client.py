@@ -49,20 +49,44 @@ class TelegramClient:
         return r.json().get("result", [])
 
     async def send(self, chat_id: int | str, text: str, html: bool = False,
-                   buttons: list[list[tuple[str, str]]] | None = None) -> int | None:
-        """Отправить сообщение. buttons — ряды кнопок (текст, callback_data)."""
+                   buttons: list[list[tuple[str, str]]] | None = None,
+                   keyboard: list[list[str]] | None = None) -> int | None:
+        """Отправить сообщение.
+
+        buttons — inline-кнопки под сообщением (текст, callback_data).
+        keyboard — постоянная клавиатура-меню под полем ввода (ряды подписей).
+        Нажатие такой кнопки приходит как обычное сообщение с её текстом —
+        поэтому в меню лежат команды вида «/tasks».
+        """
         payload: dict = {"chat_id": chat_id, "text": text[:4096], "disable_web_page_preview": True}
         if html:
             payload["parse_mode"] = "HTML"
         if buttons:
             payload["reply_markup"] = {"inline_keyboard": [
                 [{"text": t, "callback_data": d} for t, d in row] for row in buttons]}
+        if keyboard:
+            payload["reply_markup"] = {
+                "keyboard": [[{"text": item} for item in row] for row in keyboard],
+                "resize_keyboard": True,
+                "is_persistent": True,
+                "input_field_placeholder": "Напиши, что нужно сделать…",
+            }
         res = await self._call("sendMessage", **payload)
         if res is None and html:
             # Разметка не прошла валидацию Telegram — шлём как обычный текст.
             payload.pop("parse_mode", None)
             res = await self._call("sendMessage", **payload)
         return res.get("message_id") if res else None
+
+    async def set_my_commands(self, commands: list[tuple[str, str]]) -> bool:
+        """Список команд в меню «/» у поля ввода (кнопка слева)."""
+        payload = {"commands": [{"command": c, "description": d} for c, d in commands]}
+        return await self._call("setMyCommands", **payload) is not None
+
+    async def remove_keyboard(self, chat_id: int | str, text: str = "Меню убрано.") -> None:
+        """Спрятать постоянную клавиатуру (команда /hide)."""
+        await self._call("sendMessage", chat_id=chat_id, text=text,
+                         reply_markup={"remove_keyboard": True})
 
     async def edit(self, chat_id: int | str, message_id: int, text: str) -> None:
         await self._call("editMessageText", chat_id=chat_id, message_id=message_id,
