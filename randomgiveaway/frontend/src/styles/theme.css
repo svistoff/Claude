@@ -365,6 +365,91 @@ a:hover {
   text-align: right;
 }
 
+/* Блок «Идущие розыгрыши» на главной: состояние живёт на сервере, поэтому
+   список одинаков на любом устройстве и после закрытия вкладки. */
+.running-block {
+  margin-bottom: 24px;
+}
+
+.running-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.running-title {
+  font-size: var(--text-subheading);
+  font-weight: 500;
+  margin: 0;
+}
+
+.running-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.running-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2xl);
+  padding: 14px 18px;
+}
+
+.running-row-main {
+  min-width: 0;
+}
+
+.running-row-title {
+  font-weight: 500;
+  font-size: var(--text-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.running-row-meta {
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  margin-top: 2px;
+}
+
+.running-open-btn {
+  width: auto;
+  flex: 0 0 auto;
+  padding: 10px 34px 10px 20px;
+  font-size: 0.85rem;
+}
+
+/* Счётчик участников на экране запущенного розыгрыша */
+.counter-block {
+  text-align: center;
+  padding: 8px 0;
+}
+
+.counter-value {
+  font-size: clamp(3rem, 12vw, 5rem);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.counter-label {
+  color: var(--text-dim);
+  font-size: var(--text-body-sm);
+  margin-top: 6px;
+}
+
+/* Кнопки-ссылки (Link с классом .btn) — без подчёркивания и border-bottom */
+a.btn {
+  border-bottom: none;
+  text-decoration: none;
+}
+
 .error-box {
   background: var(--bg-card);
   border: 1.5px solid var(--danger);

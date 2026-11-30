@@ -25,7 +25,7 @@ import httpx
 from randomgiveaway.adapters.base import RawComment
 from randomgiveaway.config import config
 from randomgiveaway.database.database import get_conn
-from randomgiveaway.database.models import Giveaway
+from randomgiveaway.database.models import Giveaway, GiveawayStatus
 from randomgiveaway.services import giveaways as giveaway_service
 from randomgiveaway.services import telegram_api
 from randomgiveaway.services.participants import ParticipantsPreview
@@ -86,8 +86,12 @@ async def publish_giveaway_post(
 
     conn = get_conn()
     await conn.execute(
-        "UPDATE giveaways SET telegram_chat_id = ?, telegram_message_id = ?, post_url = ? WHERE id = ?",
-        (chat_id, message_id, post_url, giveaway_id),
+        """
+        UPDATE giveaways
+        SET telegram_chat_id = ?, telegram_message_id = ?, post_url = ?, status = ?
+        WHERE id = ?
+        """,
+        (chat_id, message_id, post_url, GiveawayStatus.PARTICIPANTS_READY, giveaway_id),
     )
     await conn.commit()
     return await giveaway_service.get_giveaway(giveaway_id)

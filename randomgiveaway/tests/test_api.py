@@ -75,6 +75,60 @@ def test_full_flow_create_import_draw_result():
         assert public_result["participants_hash"]
 
 
+def test_running_giveaways_list_for_home_page():
+    """Блок «Идущие розыгрыши» на главной: розыгрыш живёт на сервере, вкладку
+    можно закрыть и открыть список с любого устройства."""
+    with TestClient(app) as client:
+        running = _create_giveaway(client, winners_count=1, backup_winners_count=0)
+        _import_csv(client, running["id"], "user_id,username\nu1,alex\nu2,ivan\n")
+        draft = _create_giveaway(client)  # создан, но участников так и не загрузили
+        finished = _create_giveaway(client, winners_count=1, backup_winners_count=0)
+        _import_csv(client, finished["id"], "user_id,username\nu1,alex\nu2,ivan\n")
+        assert client.post(f"/api/giveaways/{finished['id']}/draw").status_code == 200
+
+        resp = client.get("/api/giveaways")
+        assert resp.status_code == 200, resp.text
+        running_ids = [g["id"] for g in resp.json()]
+        assert running["id"] in running_ids
+        assert draft["id"] not in running_ids
+        assert finished["id"] not in running_ids
+        # новые сверху
+        assert running_ids == sorted(running_ids, reverse=True)
+
+        # в списке достаточно данных для карточки: название, платформа, счётчик
+        card = next(g for g in resp.json() if g["id"] == running["id"])
+        assert card["title"] == "Тестовый розыгрыш"
+        assert card["source"] == "import"
+        assert card["participants_count"] == 2
+
+        drawn_ids = [g["id"] for g in client.get("/api/giveaways", params={"status": "drawn"}).json()]
+        assert finished["id"] in drawn_ids
+        assert running["id"] not in drawn_ids
+
+        all_ids = [g["id"] for g in client.get("/api/giveaways", params={"status": "all"}).json()]
+        assert {running["id"], draft["id"], finished["id"]} <= set(all_ids)
+
+        # непонятный статус — понятная ошибка, а не тихо пустой список
+        bad = client.get("/api/giveaways", params={"status": "whatever"})
+        assert bad.status_code == 400
+        assert "статус" in bad.json()["detail"].lower()
+
+
+def test_running_giveaways_list_is_readable_without_admin_token(monkeypatch):
+    """Список читающий, как и GET /api/giveaways/{id} — иначе на новом
+    устройстве (где токен ещё не введён) блок «Идущие розыгрыши» был бы пустым."""
+    import dataclasses
+
+    from randomgiveaway.api import routes as routes_module
+
+    monkeypatch.setattr(
+        routes_module, "config", dataclasses.replace(routes_module.config, admin_token="secret-token")
+    )
+    with TestClient(app) as client:
+        resp = client.get("/api/giveaways")
+        assert resp.status_code == 200, resp.text
+
+
 def test_double_draw_is_rejected():
     with TestClient(app) as client:
         giveaway = _create_giveaway(client, winners_count=1, backup_winners_count=0)
@@ -379,6 +433,11 @@ def test_telegram_publish_full_flow(monkeypatch):
         body = resp.json()
         assert body["post_url"] == "https://t.me/chan/7"
         assert body["telegram_published"] is True
+        # Опубликованный Telegram-розыгрыш — «идущий»: участники ещё
+        # накапливаются, но он должен быть виден в списке на главной.
+        assert body["status"] == "PARTICIPANTS_READY"
+        running_ids = [g["id"] for g in client.get("/api/giveaways").json()]
+        assert giveaway["id"] in running_ids
 
 
 def test_telegram_publish_with_image_uses_send_photo(monkeypatch):

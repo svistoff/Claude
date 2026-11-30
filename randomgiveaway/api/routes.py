@@ -70,6 +70,18 @@ async def create_giveaway_endpoint(payload: CreateGiveawayRequest) -> GiveawayOu
     return GiveawayOut.from_domain(g)
 
 
+@router.get("/giveaways", response_model=list[GiveawayOut])
+async def list_giveaways_endpoint(status: str = "running", limit: int = 50) -> list[GiveawayOut]:
+    """Список розыгрышей — для блока «Идущие розыгрыши» на главной странице.
+
+    Нужен, чтобы состояние розыгрыша жило на сервере, а не во вкладке
+    браузера: закрыл вкладку / открыл с другого устройства — и продолжил с
+    того же места. Как и GET /giveaways/{id}, читающая ручка без ADMIN_TOKEN.
+    """
+    giveaways = await giveaway_service.list_giveaways(status=status, limit=limit)
+    return [GiveawayOut.from_domain(g) for g in giveaways]
+
+
 @router.get("/giveaways/{giveaway_id}", response_model=GiveawayOut)
 async def get_giveaway_endpoint(giveaway_id: int) -> GiveawayOut:
     g = await giveaway_service.get_giveaway(giveaway_id)

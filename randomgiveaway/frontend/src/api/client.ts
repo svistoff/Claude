@@ -66,6 +66,18 @@ export function getGiveaway(id: number): Promise<Giveaway> {
   return request<Giveaway>(`/api/giveaways/${id}`)
 }
 
+/**
+ * Список розыгрышей для блока «Идущие розыгрыши». running — запущенные и ещё
+ * не проведённые. Состояние живёт на сервере, поэтому список одинаков с
+ * любого устройства и не зависит от того, открыта ли вкладка.
+ */
+export function listGiveaways(
+  status: 'running' | 'drawn' | 'all' = 'running',
+  limit = 50,
+): Promise<Giveaway[]> {
+  return request<Giveaway[]>(`/api/giveaways?status=${status}&limit=${limit}`)
+}
+
 export function importParticipants(
   id: number,
   file: File,

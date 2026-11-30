@@ -95,6 +95,38 @@ async def get_giveaway(giveaway_id: int) -> Giveaway:
     return Giveaway.from_row(row)
 
 
+async def list_giveaways(status: str = "running", limit: int = 50) -> list[Giveaway]:
+    """Список розыгрышей для блока «Идущие розыгрыши» на главной странице.
+
+    status:
+      running — запущенные и ещё не проведённые (участники уже загружены либо
+                розыгрыш опубликован в Telegram и участники накапливаются);
+      drawn   — уже проведённые;
+      all     — любые.
+
+    Черновики (DRAFT) в running не попадают: такая запись остаётся, если
+    розыгрыш создали, но участники так и не загрузились (например, источник
+    ответил ошибкой) — показывать её как «идущий» нельзя.
+    """
+    if status not in ("running", "drawn", "all"):
+        raise GiveawayError(f"Неизвестный статус списка розыгрышей: {status}")
+
+    query = "SELECT * FROM giveaways"
+    params: tuple = ()
+    if status == "running":
+        query += " WHERE status IN (?, ?)"
+        params = (GiveawayStatus.COMMENTS_LOADED, GiveawayStatus.PARTICIPANTS_READY)
+    elif status == "drawn":
+        query += " WHERE status = ?"
+        params = (GiveawayStatus.DRAWN,)
+    query += " ORDER BY id DESC LIMIT ?"
+
+    conn = get_conn()
+    cur = await conn.execute(query, (*params, max(1, limit)))
+    rows = await cur.fetchall()
+    return [Giveaway.from_row(r) for r in rows]
+
+
 async def get_giveaway_by_public_id(public_id: str) -> Giveaway:
     conn = get_conn()
     cur = await conn.execute("SELECT * FROM giveaways WHERE public_id = ?", (public_id,))
