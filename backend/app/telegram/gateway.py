@@ -28,6 +28,8 @@ from ..mentor.tasks_view import one_line
 from ..tools.base import ToolContext
 from .client import TelegramClient, redact
 from .format import md_to_html, split_markdown
+from . import balance as ai_balance
+from . import widgets as tg_widgets
 
 log = logging.getLogger("telegram")
 
@@ -93,13 +95,15 @@ HELP = """\
 бухгалтеру», «почему не работает бот». Я понимаю смысл, а не отдельные слова.
 
 Меню внизу — быстрый доступ к частому:
-Задачи · Итоги · План · Работа · Проекты · Новый чат · Модель
+Задачи · План · Отчёт · Рулетка · Журнал · Баланс · Проекты · Новый чат
 
 Команды:
 /tasks — открытые задачи · /done N · /drop N
-/report [дней] — отчёт о работе (по умолчанию 7 дней)
+/plan — план дня: счётчик и кнопки «Готово / Завтра»
+/report [дней] — отчёт о работе + график по дням
+/roulette — за что взяться сейчас (выбирает случай)
+/balance — остаток на балансе ИИ
 /wlog [дней] — журнал выполненной работы
-/plan — план дня
 /projects · /project имя — выбор проекта
 /new — начать новый разговор · /stop — остановить работу
 /model — сменить модель ИИ
@@ -110,8 +114,9 @@ HELP = """\
 # поэтому здесь лежат готовые команды, а не слова: они обрабатываются сразу,
 # без обращения к модели.
 MENU_KEYBOARD: list[list[str]] = [
-    ["/tasks", "/report"],
-    ["/plan", "/wlog"],
+    ["/tasks", "/plan"],
+    ["/report", "/roulette"],
+    ["/wlog", "/balance"],
     ["/projects", "/new"],
     ["/model", "/menu"],
 ]
@@ -120,9 +125,11 @@ MENU_KEYBOARD: list[list[str]] = [
 # Telegram: команда — только латиница/цифры/подчёркивание, описание ≤ 256.
 BOT_COMMANDS: list[tuple[str, str]] = [
     ("tasks", "Открытые задачи"),
+    ("plan", "План дня с кнопками «Готово / Завтра»"),
     ("report", "Отчёт о работе: /report 7 или /report 30"),
+    ("roulette", "Рулетка: за что взяться сейчас"),
+    ("balance", "Баланс ИИ"),
     ("wlog", "Журнал выполненной работы"),
-    ("plan", "План дня"),
     ("projects", "Выбрать проект"),
     ("new", "Начать новый разговор"),
     ("stop", "Остановить работу"),
@@ -240,6 +247,12 @@ class Gateway:
         self.pending: dict[str, tuple[str, str]] = {}
         # Тексты «Показать команду» для запросов подтверждения (по тому же short).
         self.commands: dict[str, str] = {}
+        # Доступны ли HTML-виджеты (Bot API 10.4). None — ещё не проверяли.
+        # Telegram включает виджеты постепенно: если сервер ответил
+        # INPUT_MEDIA_WIDGET_NOT_ALLOWED, работаем обычными сообщениями.
+        self.widgets_ok: bool | None = None
+        # message_id отправленных виджетов: по ним обновляем состояние.
+        self.widget_msgs: dict[str, dict] = {}
         self.busy: dict[str, asyncio.Task] = {}
         # Сообщения, пришедшие пока агент занят: обрабатываем по очереди, чтобы
         # ничего не потерять и не писать служебных «ещё работаю».
@@ -276,6 +289,13 @@ class Gateway:
     async def handle_update(self, upd: dict) -> None:
         if "callback_query" in upd:
             await self.handle_callback(upd["callback_query"])
+        elif "widget_query" in upd:
+            # Запрос из HTML-виджета (Bot API 10.4). Приходит тем же long
+            # polling, что и сообщения, — вебхук не нужен.
+            await self.handle_widget_query(upd["widget_query"])
+        elif "shared_widget_query" in upd:
+            # Запрос из пересланного общего виджета: чата нет, отвечаем так же.
+            await self.handle_widget_query(upd["shared_widget_query"])
         elif "message" in upd:
             await self.handle_message(upd["message"])
 
@@ -336,6 +356,10 @@ class Gateway:
                 if tasks else "Открытых задач нет. Просто напиши: «запиши задачу …»")
         elif cmd == "/report":
             await self.cmd_report(chat_id, rest)
+        elif cmd == "/roulette":
+            await self.cmd_roulette(chat_id)
+        elif cmd == "/balance":
+            await self.cmd_balance(chat_id)
         elif cmd == "/wlog":
             days = rest.strip() or "7"
             n = int(days) if days.isdigit() else 7
@@ -343,15 +367,71 @@ class Gateway:
         elif cmd in ("/done", "/drop"):
             await self.cmd_close_task(chat_id, rest, cmd == "/done")
         elif cmd == "/plan":
-            await self.tg.typing(chat_id)
-            from ..mentor import advisor
-            try:
-                plan = await advisor.plan_day()
-            except Exception as exc:  # noqa: BLE001
-                plan = f"⚠ Не смог составить план: {exc}"
-            await self.send_markdown(chat_id, plan)
+            await self.cmd_plan(chat_id)
         else:
             await self.tg.send(chat_id, "Не знаю такой команды. /help — список.")
+
+    # --- План дня: виджет со счётчиком и кнопками ---------------------------
+    async def cmd_plan(self, chat_id: str) -> None:
+        """План дня: текст от наставника + виджет с кнопками на задачах."""
+        await self.tg.typing(chat_id)
+        tasks = repo.open_tasks()
+        plan_text = ""
+        if tasks:
+            from ..mentor import advisor
+            try:
+                plan_text = await advisor.plan_day()
+            except Exception as exc:  # noqa: BLE001
+                plan_text = f"Не смог составить план: {exc}"
+
+        if not tasks:
+            await self.tg.send(chat_id, "Открытых задач нет — на сегодня план пуст. "
+                                        "Скажи «запиши задачу …» — добавлю.")
+            return
+
+        # Текстовая версия — запасной вариант и одновременно подробности.
+        lines = [f"План на сегодня — {len(tasks)} задач:"]
+        for t in tasks[:tg_widgets.PLAN_ROWS]:
+            lines.append(f"• #{t['id']} {one_line(t, with_id=False)}")
+        if len(tasks) > tg_widgets.PLAN_ROWS:
+            lines.append(f"…и ещё {len(tasks) - tg_widgets.PLAN_ROWS} — /tasks")
+        lines.append("Закрыть: «сделал #N» или кнопкой под сообщением.")
+        fallback = (plan_text + "\n\n" if plan_text else "") + "\n".join(lines)
+
+        sent = await self.send_widget(
+            chat_id, tg_widgets.plan_widget(tasks, total=len(tasks)),
+            caption=f"План на сегодня — {len(tasks)} задач",
+            fallback_text=fallback, key="plan",
+        )
+        # Подробный план от наставника всё равно полезен — пришли отдельно.
+        if sent and plan_text:
+            await self.send_markdown(chat_id, plan_text)
+
+    # --- Рулетка: за что взяться -------------------------------------------
+    async def cmd_roulette(self, chat_id: str) -> None:
+        tasks = repo.open_tasks()
+        if not tasks:
+            await self.tg.send(chat_id, "Открытых задач нет — крутить нечего. "
+                                        "Скажи «запиши задачу …».")
+            return
+        fallback = ("Выбирать не надо — вот случайная задача:\n\n"
+                    f"#{tasks[0]['id']} {one_line(tasks[0], with_id=False)}\n\n"
+                    "Не нравится — /roulette ещё раз.")
+        await self.send_widget(
+            chat_id, tg_widgets.roulette_widget(tasks),
+            caption="Рулетка: за что взяться сейчас",
+            fallback_text=fallback, key="roulette",
+        )
+
+    # --- Тикер баланса ИИ ---------------------------------------------------
+    async def cmd_balance(self, chat_id: str) -> None:
+        b = ai_balance.fetch_balance()
+        b["days_left"] = ai_balance.days_left(b.get("amount"))
+        await self.send_widget(
+            chat_id, tg_widgets.balance_widget(b),
+            caption="Баланс ИИ",
+            fallback_text=ai_balance.as_text(b), key="balance",
+        )
 
     async def cmd_close_task(self, chat_id: str, rest: str, done: bool) -> None:
         num = rest.lstrip("#").strip()
@@ -430,6 +510,48 @@ class Gateway:
             await self.tg.send(chat_id, f"Не смог сформулировать отчёт: {redact(exc)}")
         if text:
             await self.send_markdown(chat_id, text)
+
+        # График по неделе — отдельным виджетом (или текстом, если виджеты
+        # ещё не включены для бота).
+        bars = self._week_bars(days)
+        if bars:
+            counts = ", ".join(f"{d['label']} {d['count']}" for d in bars)
+            await self.send_widget(
+                chat_id, tg_widgets.week_bars_widget(bars),
+                caption=f"Сделано за {days} дн.",
+                fallback_text="По дням: " + counts, key="week")
+        return
+
+    @staticmethod
+    def _week_bars(days: int) -> list[dict]:
+        """Сколько дел закрыто по дням — для графика в отчёте.
+
+        Считаем реальные закрытия задач (аналог work_log с source='task')
+        плюс ручные записи журнала, по 7 последним дням.
+        """
+        from datetime import datetime, timedelta, timezone
+
+        from ..database import get_session
+        from ..database.models import WorkLog
+        from sqlalchemy import select
+
+        names = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        start = (now - timedelta(days=6)).replace(hour=0, minute=0, second=0, microsecond=0)
+        with get_session() as db:
+            rows = db.execute(select(WorkLog.created_at)
+                              .where(WorkLog.created_at >= start)).scalars().all()
+        by_day: dict[str, int] = {}
+        for dt in rows:
+            key = dt.strftime("%Y-%m-%d")
+            by_day[key] = by_day.get(key, 0) + 1
+        out: list[dict] = []
+        for i in range(7):
+            day = start + timedelta(days=i)
+            key = day.strftime("%Y-%m-%d")
+            out.append({"label": names[day.weekday()], "date": key,
+                        "count": by_day.get(key, 0)})
+        return out if any(d["count"] for d in out) else []
 
     # --- Проекты и модель --------------------------------------------------
     def current_project(self) -> str | None:
@@ -601,6 +723,124 @@ class Gateway:
         for chunk in split_markdown(text):
             if chunk.strip():
                 await self.tg.send(chat_id, md_to_html(chunk), html=True)
+
+    # --- Виджеты -----------------------------------------------------------
+    async def ensure_widgets(self) -> bool:
+        """Можно ли слать виджеты этому боту.
+
+        Сначала спрашиваем, есть ли метод на сервере (Bot API 10.4+). Наличия
+        мало: Telegram включает виджеты постепенно, и первая же отправка может
+        вернуть INPUT_MEDIA_WIDGET_NOT_ALLOWED — тогда переключаемся на текст
+        до перезапуска (проверка не тратит запросы).
+        """
+        if self.widgets_ok is None:
+            try:
+                self.widgets_ok = await self.tg.supports_widgets()
+            except Exception:  # noqa: BLE001 — сеть: попробуем в следующий раз
+                self.widgets_ok = None
+                return False
+            log.info("метод sendWidget на сервере: %s", self.widgets_ok)
+        return bool(self.widgets_ok)
+
+    async def send_widget(
+        self,
+        chat_id: str,
+        built: tuple[str, str],
+        caption: str,
+        fallback_text: str,
+        key: str = "",
+    ) -> bool:
+        """Отправить виджет; если Telegram не даёт — обычный текст.
+
+        built — (html, chat_data) из app/telegram/widgets.py.
+        Возвращает True, если ушёл виджет.
+        """
+        html_text, state = built
+        if await self.ensure_widgets():
+            mid = await self.tg.send_widget(chat_id, html_text, caption=caption,
+                                            chat_data=state, allow_queries=True)
+            if mid:
+                if key:
+                    self.widget_msgs[key] = {"chat_id": chat_id, "message_id": mid}
+                return True
+            # Сервер отказал именно в виджете — больше не пробуем в этом запуске.
+            self.widgets_ok = False
+            log.info("виджет не принят Telegram — перехожу на текст")
+        await self.send_markdown(chat_id, fallback_text)
+        return False
+
+    def widget_message(self, key: str) -> dict | None:
+        return self.widget_msgs.get(key)
+
+    async def handle_widget_query(self, query: dict) -> None:
+        """Запрос из виджета: кнопки плана, рулетка, обновление баланса.
+
+        Ответить надо за 15 секунд, иначе виджет получит TIMEOUT.
+        """
+        qid = str(query.get("id", ""))
+        data = str(query.get("data", ""))
+        chat = query.get("chat") or {}
+        chat_id = str(chat.get("id") or self.owner or "")
+        if not chat_id:
+            return
+        # В продакшене виджеты живут только в личке с ботом; на всякий случай
+        # проверяем владельца.
+        if self.owner and str(chat.get("id", "")) not in ("", self.owner):
+            await self.tg.answer_widget_query(qid, "Нет доступа")
+            return
+
+        try:
+            reply = await self._widget_action(chat_id, data, query)
+        except Exception as exc:  # noqa: BLE001 — виджет не должен висеть
+            log.exception("ошибка обработки widget_query")
+            reply = f"Не получилось: {redact(exc)[:80]}"
+        await self.tg.answer_widget_query(qid, reply)
+
+    async def _widget_action(self, chat_id: str, data: str, query: dict) -> str:
+        """Выполнить действие из виджета и обновить его состояние."""
+        kind, _, arg = data.partition(":")
+        msg_ctx = self.widget_msgs.get("plan")
+
+        if kind == "done" and arg.isdigit():
+            t = repo.complete_task(int(arg))
+            if t is None:
+                return "Задача уже закрыта"
+            left = repo.open_tasks()
+            if msg_ctx:
+                html_text, state = tg_widgets.plan_widget(left, total=len(left))
+                await self.tg.edit_widget_data(msg_ctx["chat_id"], msg_ctx["message_id"],
+                                               chat_data=state)
+            return f"Готово: {t['text'][:40]}"
+
+        if kind == "tomorrow" and arg.isdigit():
+            # «Завтра» = отложить: убираем из плана на сегодня, но не закрываем.
+            tid = int(arg)
+            repo.set_setting(f"defer_{tid}", "1")
+            left = [t for t in repo.open_tasks() if t["id"] != tid]
+            if msg_ctx:
+                _, state = tg_widgets.plan_widget(left, total=len(left))
+                await self.tg.edit_widget_data(msg_ctx["chat_id"], msg_ctx["message_id"],
+                                               chat_data=state)
+            return "Отложил на завтра"
+
+        if kind == "focus" and arg.isdigit():
+            # Рулетка выбрала задачу — показать её полный текст в чате.
+            tasks = {t["id"]: t for t in repo.open_tasks()}
+            t = tasks.get(int(arg))
+            if t is None:
+                return "Задача уже закрыта"
+            await self.tg.send(chat_id, f"Берусь за #{t['id']}: {t['text'][:400]}")
+            return "Показал в чате"
+
+        if kind == "balance":
+            b = ai_balance.fetch_balance()
+            if b.get("amount") is None:
+                return '{"amount":"—"}'
+            sign = "$" if b.get("currency") == "USD" else ""
+            return ('{"amount":"%s%.2f","days_left":%d}'
+                    % (sign, b["amount"], ai_balance.days_left(b["amount"]) or -1))
+
+        return "Не понял команду"
 
 
 # --- Жизненный цикл (вызывается из lifespan приложения) ------------------------

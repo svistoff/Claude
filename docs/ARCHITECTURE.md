@@ -15,13 +15,16 @@ backend/app/
   ├── api/               роутеры: auth, projects, chat(SSE), git, files
   ├── agent/
   │   ├── loop.py        цикл DeepSeek ↔ инструменты
+  │   ├── jobs.py        фоновые задачи: работа не рвётся при закрытии вкладки
   │   ├── permissions.py классификация allow/confirm/block
+  │   ├── humanize.py    опасная команда → объяснение словами для человека
   │   ├── prompts.py     системный промпт
   │   ├── runtime.py     активные запуски: stop, подтверждения, usage
   │   └── pricing.py     оценка стоимости по тарифам из config
   ├── llm/               абстракция провайдера (base) + deepseek
-  ├── tools/             filesystem, terminal, git + registry (схемы)
-  └── database/          SQLite: conversations, messages, tool_calls
+  ├── tools/             filesystem, terminal, git, web, tasks, worklog + registry
+  ├── telegram/          шлюз (long polling), виджеты, баланс, форматтер
+  └── database/          SQLite: conversations, messages, tool_calls, tasks, work_log
 ```
 
 ## Ключевые решения (согласовано с заказчиком)
@@ -89,6 +92,11 @@ POST /api/chat {project, message, conversation_id?}
 - **Интернет** (`tools/web.py`): `web_search` / `web_fetch` на DeepSeek Search & Fetch API
   ($0.75 за 1000 успешных запросов, ключ — `DEEPSEEK_API_KEY`, настройки — `web:` в
   `config.yaml`). Чтение сайтов с логином/JS — по-прежнему через `browser`.
+- **Telegram-виджеты** (`telegram/widgets.py`): HTML-блоки в сообщении (Bot API 10.4).
+  План дня с кнопками, график недели, рулетка, тикер баланса. Сети внутри виджета
+  нет: запрос `TelegramWidget.request()` приходит как update `widget_query` —
+  через тот же `getUpdates`, что и обычные сообщения. Детали и ограничения —
+  [`WIDGETS.md`](WIDGETS.md).
 - **Archive/upload**: расширить `api/files.py`, добавить `uploaded_files`.
 - **Scheduler**: recurring tasks поверх существующих conversations/sessions.
 - **Docker-изоляция терминала**: сменить runner в `tools/terminal.py`.

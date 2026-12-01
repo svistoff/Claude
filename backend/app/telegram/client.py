@@ -88,6 +88,79 @@ class TelegramClient:
         await self._call("sendMessage", chat_id=chat_id, text=text,
                          reply_markup={"remove_keyboard": True})
 
+    # --- Виджеты (Bot API 10.4) -------------------------------------------
+    # aiogram 3.7 о виджетах ещё не знает, а свой клиент у нас на httpx —
+    # поэтому зовём методы Bot API напрямую, без SDK.
+    async def send_widget(
+        self,
+        chat_id: int | str,
+        html: str,
+        caption: str = "",
+        width: int | None = None,
+        height: int | None = None,
+        chat_data: str | None = None,
+        public_data: str | None = None,
+        allow_queries: bool = True,
+    ) -> int | None:
+        """Отправить сообщение с HTML-виджетом. Возвращает message_id.
+
+        В продакшене Telegram принимает виджеты только в личном чате с ботом.
+        """
+        payload: dict = {
+            "chat_id": chat_id,
+            "html": html,
+            "caption": (caption or "")[:1024],
+            "allow_queries": bool(allow_queries),
+        }
+        if width:
+            payload["width"] = int(width)
+        if height:
+            payload["height"] = int(height)
+        if chat_data is not None:
+            payload["chat_data"] = chat_data[:1024]
+        if public_data is not None:
+            payload["public_data"] = public_data[:1024]
+        res = await self._call("sendWidget", **payload)
+        return res.get("message_id") if isinstance(res, dict) else None
+
+    async def answer_widget_query(self, query_id: str, data: str = "") -> bool:
+        """Ответить на запрос виджета (успеть за 15 секунд)."""
+        res = await self._call("answerWidgetQuery", widget_query_id=query_id,
+                               data=(data or "")[:1024])
+        return bool(res)
+
+    async def edit_widget_data(self, chat_id: int | str, message_id: int,
+                               chat_data: str | None = None,
+                               public_data: str | None = None) -> bool:
+        """Изменить состояние виджета — он перерисуется сам."""
+        payload: dict = {"chat_id": chat_id, "message_id": int(message_id)}
+        if chat_data is not None:
+            payload["chat_data"] = chat_data[:1024]
+        if public_data is not None:
+            payload["public_data"] = public_data[:1024]
+        return bool(await self._call("editMessageWidgetData", **payload))
+
+    async def supports_widgets(self) -> bool:
+        """Есть ли у сервера Telegram метод sendWidget (Bot API 10.4+).
+
+        Важно: «метод есть» ≠ «боту можно отправлять». Telegram включает
+        виджеты постепенно, и на живой отправке сервер может ответить
+        INPUT_MEDIA_WIDGET_NOT_ALLOWED. Поэтому здесь только проверка наличия
+        метода, а реальное разрешение выясняется при первой отправке
+        (см. Gateway.send_widget → widgets_ok).
+        """
+        try:
+            r = await self.http.post(f"{self.base}/sendWidget", json={})
+        except httpx.HTTPError:
+            return False
+        if r.status_code == 404:
+            return False
+        try:
+            desc = str((r.json() or {}).get("description", "")).lower()
+        except ValueError:
+            return False
+        return "not found" not in desc
+
     async def edit(self, chat_id: int | str, message_id: int, text: str) -> None:
         await self._call("editMessageText", chat_id=chat_id, message_id=message_id,
                          text=text[:4096], disable_web_page_preview=True)
