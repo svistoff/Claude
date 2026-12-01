@@ -425,11 +425,11 @@ class Gateway:
 
     # --- Тикер баланса ИИ ---------------------------------------------------
     async def cmd_balance(self, chat_id: str) -> None:
-        b = ai_balance.fetch_balance()
-        b["days_left"] = ai_balance.days_left(b.get("amount"))
+        """Баланс ИИ + динамика трат (общая по аккаунту, не по чатам)."""
+        b = await asyncio.to_thread(ai_balance.with_dynamics)
         await self.send_widget(
             chat_id, tg_widgets.balance_widget(b),
-            caption="Баланс ИИ",
+            caption="Баланс ИИ и траты",
             fallback_text=ai_balance.as_text(b), key="balance",
         )
 
@@ -833,12 +833,14 @@ class Gateway:
             return "Показал в чате"
 
         if kind == "balance":
-            b = ai_balance.fetch_balance()
+            b = await asyncio.to_thread(ai_balance.with_dynamics)
             if b.get("amount") is None:
                 return '{"amount":"—"}'
             sign = "$" if b.get("currency") == "USD" else ""
-            return ('{"amount":"%s%.2f","days_left":%d}'
-                    % (sign, b["amount"], ai_balance.days_left(b["amount"]) or -1))
+            dyn = ai_balance.dynamics_text(b)
+            return ('{"amount":"%s%.2f","days_left":%d,"dyn":"%s"}'
+                    % (sign, b["amount"], b.get("days_left") or -1,
+                       dyn.replace('"', "'")[:120]))
 
         return "Не понял команду"
 

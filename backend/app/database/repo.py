@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import select
 
 from . import get_session
-from .models import (AppSetting, Conversation, Folder, Message, Project,
+from .models import (AppSetting, BalanceSnapshot, Conversation, Folder, Message, Project,
                      Reminder, ReminderLog, Task, ToolCallLog, WorkLog)
 
 
@@ -446,6 +446,92 @@ def recent_work(limit: int = 20) -> list[dict]:
         rows = db.execute(select(WorkLog).order_by(WorkLog.created_at.desc())
                           .limit(limit)).scalars().all()
         return [_work_dict(w) for w in rows]
+
+
+# --- Баланс ИИ: история замеров (общая для всего аккаунта) -------------------
+
+def add_balance_snapshot(amount: float, currency: str = "USD",
+                         provider: str = "deepseek", min_gap_seconds: int = 300) -> dict | None:
+    """Записать замер баланса.
+
+    min_gap_seconds — не писать чаще, чем раз в столько секунд, если сумма
+    не изменилась: иначе каждый просмотр баланса добавлял бы строку.
+    Возвращает записанный замер или None, если запись не нужна.
+    """
+    from datetime import datetime, timedelta, timezone
+    with get_session() as db:
+        last = db.execute(select(BalanceSnapshot)
+                          .order_by(BalanceSnapshot.created_at.desc()).limit(1)).scalars().first()
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        if last is not None and abs(float(last.amount) - float(amount)) < 1e-9:
+            if (now - last.created_at) < timedelta(seconds=min_gap_seconds):
+                return None
+        snap = BalanceSnapshot(amount=float(amount), currency=currency, provider=provider)
+        db.add(snap)
+        db.commit()
+        return {"id": snap.id, "amount": snap.amount, "currency": snap.currency,
+                "provider": snap.provider, "created_at": snap.created_at.isoformat()}
+
+
+def balance_history(days: int = 30) -> list[dict]:
+    """Замеры баланса за период (по возрастанию времени)."""
+    from datetime import datetime, timedelta, timezone
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    with get_session() as db:
+        rows = db.execute(select(BalanceSnapshot)
+                          .where(BalanceSnapshot.created_at >= since)
+                          .order_by(BalanceSnapshot.created_at)).scalars().all()
+        return [{"amount": r.amount, "currency": r.currency,
+                 "provider": r.provider, "created_at": r.created_at.isoformat()}
+                for r in rows]
+
+
+def balance_spent_since(hours: int = 24) -> float | None:
+    """Сколько потрачено за период: первый минус последний замер.
+
+    None — если замеров меньше двух (считать нечего).
+    """
+    from datetime import datetime, timedelta, timezone
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
+    with get_session() as db:
+        rows = db.execute(select(BalanceSnapshot.amount)
+                          .where(BalanceSnapshot.created_at >= since)
+                          .order_by(BalanceSnapshot.created_at)).scalars().all()
+    if len(rows) < 2:
+        return None
+    return round(float(rows[0]) - float(rows[-1]), 4)
+
+
+def balance_spent_by_day(days: int = 7) -> list[dict]:
+    """Траты по дням — для графика. [{date, spent, amount_end}]."""
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    start = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    with get_session() as db:
+        rows = db.execute(select(BalanceSnapshot)
+                          .where(BalanceSnapshot.created_at >= start)
+                          .order_by(BalanceSnapshot.created_at)).scalars().all()
+    if not rows:
+        return []
+    by_day: dict[str, list[float]] = {}
+    for r in rows:
+        by_day.setdefault(r.created_at.strftime("%Y-%m-%d"), []).append(float(r.amount))
+    out: list[dict] = []
+    prev_end: float | None = None
+    for i in range(days):
+        day = (start + timedelta(days=i)).strftime("%Y-%m-%d")
+        amounts = by_day.get(day, [])
+        if amounts:
+            end = amounts[-1]
+            # Трата за день: от конца прошлого дня (или начала дня) до конца этого.
+            base = prev_end if prev_end is not None else amounts[0]
+            spent = round(max(0.0, base - end), 4)
+            prev_end = end
+        else:
+            end = prev_end if prev_end is not None else None
+            spent = 0.0
+        out.append({"date": day, "spent": spent, "amount_end": end})
+    return out
 
 
 def delete_task(task_id: int) -> dict | None:

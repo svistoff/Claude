@@ -186,7 +186,9 @@ def roulette_widget(tasks: list[dict]) -> str:
 def balance_widget(balance: dict) -> str:
     """Тикер остатка на балансе ИИ: сумма, полоска запаса, кнопка «Обновить».
 
-    balance — {"amount": 0.05, "currency": "USD", "days_left": 12|None}
+    balance — {"amount": 0.05, "currency": "USD", "days_left": 12|None,
+               "spent_today": 0.02|None, "spent_week": 0.1|None,
+               "by_day": [{"date","spent","amount_end"}]}
     """
     amount = float(balance.get("amount") or 0)
     currency = balance.get("currency", "USD")
@@ -198,7 +200,40 @@ def balance_widget(balance: dict) -> str:
            else "Хватает с запасом." if level == "ok" else "Запас небольшой.")
     if days:
         tip += f" Хватит примерно на {days} дн."
-    state = state_json({"amount": f"{sign}{amount:.2f}", "days_left": days or -1})
+
+    # Динамика: сколько потрачено за сутки/неделю и столбики по дням.
+    spent_today = balance.get("spent_today")
+    spent_week = balance.get("spent_week")
+    dyn_parts: list[str] = []
+    if spent_today is not None:
+        dyn_parts.append(f"за сутки {sign}{spent_today:.2f}")
+    if spent_week is not None:
+        dyn_parts.append(f"за неделю {sign}{spent_week:.2f}")
+    dyn_line = ("Потрачено: " + ", ".join(dyn_parts)) if dyn_parts else ""
+
+    by_day = balance.get("by_day") or []
+    bars = ""
+    if any(d.get("spent") for d in by_day):
+        names = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
+        import datetime as _dt
+        peak = max([d.get("spent") or 0 for d in by_day] + [0.0001])
+        parts = []
+        for d in by_day:
+            try:
+                wd = _dt.date.fromisoformat(d["date"]).weekday()
+            except (ValueError, KeyError):
+                wd = 0
+            spent = d.get("spent") or 0
+            height = max(3, round(spent / peak * 34))
+            parts.append(
+                f'<div class="col"><div class="b" style="height:{height}px"></div>'
+                f'<div class="lbl">{names[wd]}</div></div>')
+        bars = ('<div class="bars">' + "".join(parts) + "</div>"
+                '<div class="hint">Траты по дням</div>')
+
+    state = state_json({"amount": f"{sign}{amount:.2f}",
+                        "days_left": days if days is not None else -1,
+                        "spent_week": spent_week if spent_week is not None else -1})
     return (
         f"<style>{COMMON_CSS}"
         ".tick{display:flex;align-items:baseline;gap:8px}"
@@ -206,6 +241,10 @@ def balance_widget(balance: dict) -> str:
         ".track{height:6px;border-radius:3px;background:var(--tg-theme-secondary-bg-color);"
         "margin:8px 0 6px;overflow:hidden}"
         ".fill{height:100%;border-radius:3px;background:var(--tg-theme-button-color)}"
+        ".bars{display:flex;align-items:flex-end;gap:5px;margin:10px 0 2px}"
+        ".col{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px}"
+        ".b{width:100%;border-radius:4px 4px 1px 1px;background:var(--tg-theme-button-color)}"
+        ".lbl{font-size:11px;color:var(--tg-theme-hint-color)}"
         "</style>"
         f'<div class="{level}">'
         '<div class="tick">'
@@ -213,6 +252,9 @@ def balance_widget(balance: dict) -> str:
         f'<span class="hint">{escape(currency)}</span></div>'
         f'<div class="track"><div class="fill" style="width:{width}%"></div></div>'
         f'<div class="hint" id="tip">{tip}</div></div>'
+        + (f'<div class="hint" id="dyn" style="margin-top:6px">{dyn_line}</div>'
+           if dyn_line else '<div class="hint" id="dyn" style="margin-top:6px"></div>')
+        + bars +
         '<button class="mini ghost" style="margin-top:8px" onclick="upd()">Обновить</button>'
         '<div class="hint" id="msg" style="margin-top:6px"></div>'
         "<script>"
@@ -220,6 +262,7 @@ def balance_widget(balance: dict) -> str:
         "function upd(){$('msg').textContent='Спрашиваю…';"
         "TW.request('balance').then((a)=>{"
         "try{const d=JSON.parse(a.result);$('amt').textContent=d.amount;"
+        "if(d.dyn)$('dyn').textContent=d.dyn;"
         "$('msg').textContent='Обновлено только что.';}"
         "catch(e){$('msg').textContent='Не понял ответ';}},"
         "(e)=>{$('msg').textContent='Не вышло: '+e.code;});}"

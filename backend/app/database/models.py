@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -157,6 +157,26 @@ class WorkLog(Base):
     project: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Откуда запись: owner (сказал владелец), task (закрыта задача), agent.
     source: Mapped[str] = mapped_column(String(16), default="owner")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class BalanceSnapshot(Base):
+    """Замер остатка на балансе ИИ.
+
+    Общая история для всего аккаунта (не по чатам): по ней считается динамика
+    трат — «потрачено за сегодня / за неделю» и график. Замер пишется, когда
+    владелец смотрит баланс, и не чаще, чем раз в BALANCE_MIN_GAP секунд,
+    чтобы таблица не пухла.
+    """
+
+    __tablename__ = "balance_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Остаток в единицах валюты (обычно USD), например 1.99.
+    amount: Mapped[float] = mapped_column(Float, default=0.0)
+    currency: Mapped[str] = mapped_column(String(8), default="USD")
+    # Провайдер, к которому относится баланс (deepseek/openai).
+    provider: Mapped[str] = mapped_column(String(24), default="deepseek")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
