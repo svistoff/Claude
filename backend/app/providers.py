@@ -33,6 +33,10 @@ DEFAULT_CATALOG: list[dict] = [
     {"id": "anthropic/claude-haiku-5.5",  "provider": "openrouter", "label": "Claude Haiku 5.5"},
     {"id": "google/gemini-3.1-pro-preview", "provider": "openrouter", "label": "Gemini 3.1 Pro"},
     {"id": "google/gemini-2.5-pro",       "provider": "openrouter", "label": "Gemini 2.5 Pro"},
+    # Дёшево и с инструментами: годится как запасная модель на пиковые часы
+    # DeepSeek. Цена $0.15/$0.50 за 1M — заметно ниже пикового DeepSeek
+    # ($0.30/$1.20), контекст 1M токенов, tool calling поддержан.
+    {"id": "z-ai/glm-5.3-flash", "provider": "openrouter", "label": "GLM 5.3 Flash"},
 ]
 
 

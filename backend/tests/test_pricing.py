@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from app.agent import pricing
 from app.agent.runtime import Usage
-from app.config import PricingConfig
+from app.config import LLMConfig, PricingConfig
 
 
 def test_is_peak_windows():
@@ -27,6 +27,9 @@ def test_cost_uses_model_rates(monkeypatch):
 
     class FakeApp:
         pricing = cfg
+        # estimate_cost вызывает active_model(), а он читает llm.peak_fallback.
+        llm = LLMConfig(model="deepseek-flash", peak_fallback="",
+                        peak_fallback_enabled=False)
     monkeypatch.setattr(pricing, "get_app_config", lambda: FakeApp)
     monkeypatch.setattr("app.settings_store.current_model", lambda: "deepseek-flash")
     # off-peak: 1M output flash = $0.60
@@ -47,6 +50,9 @@ def test_peak_doubles(monkeypatch):
 
     class FakeApp:
         pricing = cfg
+        # Без запасной модели: проверяем именно пиковую надбавку.
+        llm = LLMConfig(model="deepseek-flash", peak_fallback="",
+                        peak_fallback_enabled=False)
     monkeypatch.setattr(pricing, "get_app_config", lambda: FakeApp)
     monkeypatch.setattr("app.settings_store.current_model", lambda: "deepseek-flash")
     monkeypatch.setattr(pricing, "_is_peak", lambda now, w: True)

@@ -31,6 +31,11 @@ RETRYABLE: tuple[type[Exception], ...] = (
     httpx.WriteError, httpx.RemoteProtocolError, httpx.ReadError,
 )
 
+# Ошибки «нет денег / нет ключа / нет доступа»: повтором не лечатся, но можно
+# перейти на резервную модель. 402 — кончились кредиты (OpenRouter/DeepSeek),
+# 401/403 — ключ или доступ.
+CREDIT_ERRORS = {401, 402, 403}
+
 
 class DeepSeekProvider(LLMProvider):
     def __init__(
@@ -44,6 +49,7 @@ class DeepSeekProvider(LLMProvider):
         extra_headers: dict | None = None,
         connect_timeout: int = 15,
         retries: int = 2,
+        backups: list[dict] | None = None,
     ) -> None:
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
@@ -54,6 +60,19 @@ class DeepSeekProvider(LLMProvider):
         self.extra_headers = extra_headers or {}
         self.connect_timeout = connect_timeout
         self.retries = max(0, retries)
+        # Резервные подключения: если основная модель недоступна по деньгам или
+        # ключу (402/401/403), пробуем следующее. Так запасная модель не может
+        # «уронить» агента, если на её счёте кончились кредиты.
+        self.backups: list[dict] = list(backups or [])
+        self._switch_to: dict | None = None   # подключение, на которое перешли
+
+    def _use(self, conn: dict) -> None:
+        """Переключиться на другое подключение (модель/провайдер)."""
+        self.api_key = conn["api_key"]
+        self.base_url = str(conn["base_url"]).rstrip("/")
+        self.model = conn["model"]
+        self.extra_headers = dict(conn.get("headers") or {})
+        self._switch_to = conn
 
     def _timeout(self) -> httpx.Timeout:
         """Раздельные таймауты.
@@ -99,30 +118,36 @@ class DeepSeekProvider(LLMProvider):
             yield {"type": "error", "message": "DEEPSEEK_API_KEY не задан."}
             return
 
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": messages,
-            "temperature": self.temperature,
-            "max_tokens": self.max_tokens,
-            "stream": True,
-            "stream_options": {"include_usage": True},
-        }
-        if tools:
-            payload["tools"] = tools
-            payload["tool_choice"] = "auto"
-
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-            **self.extra_headers,
-        }
-        url = f"{self.base_url}/chat/completions"
-
         # Аккумуляторы дельт tool_calls: index -> {id,name,args_str}.
         tool_acc: dict[int, dict[str, str]] = {}
         finish_reason = "stop"
 
-        for attempt in range(self.retries + 1):
+        # Попыток столько же, сколько повторов, ПЛЮС по одной на каждое
+        # резервное подключение: переход на запасную модель не должен
+        # расходовать лимит повторов, иначе при retries=0 он не сработает.
+        max_attempts = self.retries + 1 + len(self.backups)
+        for attempt in range(max_attempts):
+            # Payload и заголовки собираем заново: модель могла смениться
+            # (переход на резервное подключение).
+            payload: dict[str, Any] = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": self.temperature,
+                "max_tokens": self.max_tokens,
+                "stream": True,
+                "stream_options": {"include_usage": True},
+            }
+            if tools:
+                payload["tools"] = tools
+                payload["tool_choice"] = "auto"
+
+            headers = {
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+                **self.extra_headers,
+            }
+            url = f"{self.base_url}/chat/completions"
+
             # Повторяем только если модель ещё ничего не сказала: иначе пользователь
             # увидит продублированный текст. Аккумулятор вызовов сбрасываем.
             tool_acc = {}
@@ -132,8 +157,20 @@ class DeepSeekProvider(LLMProvider):
                     async with client.stream("POST", url, headers=headers, json=payload) as resp:
                         if resp.status_code != 200:
                             body = (await resp.aread()).decode("utf-8", "ignore")
+                            # Деньги/ключ/доступ: пробуем резервную модель.
+                            if (resp.status_code in CREDIT_ERRORS and self.backups
+                                    and not emitted):
+                                backup = self.backups.pop(0)
+                                yield {"type": "fallback",
+                                       "from": self.model,
+                                       "to": backup["model"],
+                                       "reason": f"{resp.status_code}: {body[:120]}"}
+                                log.warning("модель %s недоступна (%s) — перехожу на %s",
+                                            self.model, resp.status_code, backup["model"])
+                                self._use(backup)
+                                continue
                             yield {"type": "error",
-                                   "message": f"DeepSeek API {resp.status_code}: {body[:500]}"}
+                                   "message": f"{self.model}: {resp.status_code} {body[:400]}"}
                             return
                         async for line in resp.aiter_lines():
                             if not line or not line.startswith("data:"):

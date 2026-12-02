@@ -1409,6 +1409,7 @@ function handleEvent(ev) {
     case "usage": showUsage(ev); break;
     case "stopped": hideThinking(); addNote("⏹ Агент остановлен."); break;
     case "retry": showThinking("сеть подвела — повторяю запрос (" + ev.attempt + "/" + ev.of + ")…"); break;
+    case "fallback": addNote("Модель «" + ev.from + "» недоступна (" + (ev.reason || "").slice(0, 60) + "). Перешёл на «" + ev.to + "»."); break;
     case "limit": hideThinking(); addLimitNote(ev.message); break;
     case "error": hideThinking(); addNote("Ошибка: " + ev.message); break;
     case "ping": break;
@@ -1426,7 +1427,9 @@ $("#btn-stop").addEventListener("click", async () => {
 function showUsage(u) {
   const b = $("#usage"); b.hidden = false;
   const peak = u.peak ? " · пик×2" : "";
-  b.textContent = `↑${u.input_tokens} ↓${u.output_tokens} · ≈ $${u.estimated_cost} ${u.currency} · ${u.model || state.model || ""}${peak}`;
+  // Запасная модель на пике: показываем, что сработала подмена и почему.
+  const fb = u.fallback ? ` · запасная (${u.why || "пик"})` : "";
+  b.textContent = `↑${u.input_tokens} ↓${u.output_tokens} · ≈ $${u.estimated_cost} ${u.currency} · ${u.model || state.model || ""}${peak}${fb}`;
 }
 
 // ---------- Подтверждение ----------

@@ -24,6 +24,7 @@ DEFAULT_RATES: dict[str, dict] = {
     "anthropic/claude-haiku-5.5":  {"input": 0.10, "input_cache_hit": 0.0, "output": 0.50},
     "google/gemini-3.1-pro-preview": {"input": 2.0, "input_cache_hit": 0.0, "output": 12.0},
     "google/gemini-2.5-pro":       {"input": 1.25, "input_cache_hit": 0.0, "output": 10.0},
+    "z-ai/glm-5.3-flash":          {"input": 0.15, "input_cache_hit": 0.0, "output": 0.50},
 }
 
 
@@ -35,16 +36,51 @@ def _is_peak(now: datetime, windows: list[list[int]]) -> bool:
     return any(a <= h < b for a, b in windows)
 
 
+def is_peak_now() -> bool:
+    """Сейчас пиковые часы DeepSeek (цена ×2)?"""
+    return _is_peak(datetime.now(timezone.utc), get_app_config().pricing.peak_windows_utc)
+
+
+def active_model() -> str:
+    """Модель, которая реально пойдёт в API: выбранная или запасная в пик.
+
+    Зачем: у DeepSeek в пиковые часы цена удваивается ($0.15 → $0.30 за 1M
+    входа, $0.60 → $1.20 за выход). Запасная модель через OpenRouter в это
+    время дешевле, поэтому на пике автоматически берём её. Выбор
+    пользователя (переключатель в UI) при этом не меняется — как только пик
+    кончился, работаем на основной модели.
+    """
+    from ..settings_store import current_model
+
+    model = current_model()
+    cfg = get_app_config().llm
+    fallback = (cfg.peak_fallback or "").strip()
+    if not (cfg.peak_fallback_enabled and fallback and fallback != model):
+        return model
+    # Запасная включается только для пиковых моделей DeepSeek: у OpenRouter и
+    # OpenAI пиковых надбавок нет, подменять их незачем.
+    if not model.startswith("deepseek"):
+        return model
+    if not is_peak_now():
+        return model
+    from .. import providers
+
+    return fallback if providers.resolve(fallback) else model
+
+
 def estimate_cost(usage: Usage) -> dict:
+    """Стоимость по тарифам фактически использованной модели."""
     from ..settings_store import current_model
 
     pricing = get_app_config().pricing
     model = current_model()
-    rates = pricing.models.get(model) or DEFAULT_RATES.get(model) or pricing.default
+    used = active_model()          # может быть запасной моделью на пике
+    rates = (pricing.models.get(used) or DEFAULT_RATES.get(used)
+             or pricing.default)
 
-    # Пиковые часы — только у DeepSeek.
+    # Пиковые часы — только у DeepSeek и только когда работаем на нём.
     now = datetime.now(timezone.utc)
-    peak = model.startswith("deepseek") and _is_peak(now, pricing.peak_windows_utc)
+    peak = used.startswith("deepseek") and _is_peak(now, pricing.peak_windows_utc)
     mult = pricing.peak_multiplier if peak else 1.0
 
     per_m = 1_000_000
@@ -59,7 +95,10 @@ def estimate_cost(usage: Usage) -> dict:
 
     return {
         "currency": pricing.currency,
-        "model": model,
+        "model": used,
+        "selected_model": model,
+        "fallback": used != model,
+        "why": "пиковые часы DeepSeek" if used != model else "",
         "peak": peak,
         "input_tokens": usage.input_tokens,
         "output_tokens": usage.output_tokens,

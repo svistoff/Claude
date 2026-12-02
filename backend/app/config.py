@@ -91,6 +91,12 @@ class LLMConfig(BaseModel):
     # Сколько раз повторить запрос при обрыве/таймауте, если модель ещё ничего
     # не ответила (0 — не повторять).
     retries: int = 2
+    # Запасная модель на пиковые часы DeepSeek: там цена удваивается, а
+    # OpenRouter в это время дешевле. Пусто — переключения нет.
+    # Пример: "z-ai/glm-5.3-flash".
+    peak_fallback: str = ""
+    # Выключатель автопереключения (ручной выбор модели в UI важнее).
+    peak_fallback_enabled: bool = True
 
 
 class ImageConfig(BaseModel):
