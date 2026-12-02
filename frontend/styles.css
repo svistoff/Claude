@@ -293,7 +293,14 @@ button:active, .pressable:active { transform: scale(0.97); }
 }
 .send-btn:active { background: var(--accent-press); }
 .send-btn:disabled { opacity: 0.4; }
-.usage { margin-top: 8px; text-align: center; font: 400 12px var(--font-ui); color: var(--muted); }
+.usage {
+  margin-top: 8px; text-align: center; font: 400 12px/1.5 var(--font-ui);
+  color: var(--muted); overflow-wrap: anywhere;
+}
+/* На десктопе счётчик выравнивается по ширине чата, как сообщения. */
+@media (min-width: 760px) {
+  .usage { max-width: 700px; margin-inline: auto; font-size: 12.5px; }
+}
 
 /* ===== Scrim + листы (без теней) ===== */
 .scrim {

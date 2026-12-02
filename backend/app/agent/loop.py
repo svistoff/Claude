@@ -62,7 +62,11 @@ async def run_agent(
                 tool_calls = ev["calls"]
             elif etype == "usage":
                 run.usage.add(ev.get("input", 0), ev.get("output", 0), ev.get("cache_hit", 0))
-                yield {"type": "usage", **estimate_cost(run.usage)}
+                # Счётчик за сессию: сумма всех запусков этого чата.
+                run.session_usage.add(ev.get("input", 0), ev.get("output", 0),
+                                      ev.get("cache_hit", 0))
+                yield {"type": "usage", **estimate_cost(run.usage),
+                       "session": estimate_cost(run.session_usage)}
             elif etype == "error":
                 got_error = True
                 yield {"type": "error", "message": ev["message"]}

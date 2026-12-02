@@ -26,6 +26,10 @@ class Usage:
         self.output_tokens += out
         self.cache_hit_tokens += cache_hit
 
+    def merge(self, other: "Usage") -> None:
+        """Добавить расход другого запуска (для счётчика за сессию)."""
+        self.add(other.input_tokens, other.output_tokens, other.cache_hit_tokens)
+
 
 @dataclass
 class RunState:
@@ -35,6 +39,8 @@ class RunState:
     # call_id -> Future[bool]: True = разрешить, False = отменить
     _pending: dict[str, asyncio.Future] = field(default_factory=dict)
     usage: Usage = field(default_factory=Usage)
+    # Расход за всю сессию (все запуски этого чата) — для счётчика под вводом.
+    session_usage: Usage = field(default_factory=Usage)
 
     # --- Процессы (для Stop Agent) ---
     def register_process(self, pgid: int) -> None:
@@ -82,6 +88,12 @@ class RunRegistry:
         if old is not None:
             old.request_stop()
         run = RunState(session_id=session_id)
+        # Счётчик за сессию: расход предыдущих запусков этого чата переносим,
+        # чтобы под окном ввода была сумма за весь разговор, а не за последний шаг.
+        # session_usage уже содержит usage текущего запуска (loop пишет в оба),
+        # поэтому переносим только session_usage — иначе задвоим.
+        if old is not None:
+            run.session_usage.merge(old.session_usage)
         self._runs[session_id] = run
         return run
 

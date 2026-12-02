@@ -1429,7 +1429,11 @@ function showUsage(u) {
   const peak = u.peak ? " · пик×2" : "";
   // Запасная модель на пике: показываем, что сработала подмена и почему.
   const fb = u.fallback ? ` · запасная (${u.why || "пик"})` : "";
-  b.textContent = `↑${u.input_tokens} ↓${u.output_tokens} · ≈ $${u.estimated_cost} ${u.currency} · ${u.model || state.model || ""}${peak}${fb}`;
+  const step = `↑${u.input_tokens} ↓${u.output_tokens} · ≈ $${u.estimated_cost} ${u.currency} · ${u.model || state.model || ""}${peak}${fb}`;
+  // Счётчик за сессию — сумма всех запусков этого чата (главное число).
+  const s = u.session;
+  const session = s ? `за разговор: ↑${s.input_tokens} ↓${s.output_tokens} · ≈ $${s.estimated_cost} ${s.currency}` : "";
+  b.textContent = session ? `${session} · шаг: ${step}` : step;
 }
 
 // ---------- Подтверждение ----------
