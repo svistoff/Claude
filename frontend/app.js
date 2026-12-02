@@ -227,6 +227,8 @@ async function boot() {
       console.error("Не удалось открыть приложение:", e);
       $("#login-view").hidden = false;
     }
+    // Живой остаток на балансах — под окном ввода, обновляется раз в минуту.
+    scheduleBalances();
     return;
   }
   $("#login-view").hidden = false;
@@ -243,6 +245,7 @@ $("#login-form").addEventListener("submit", async (e) => {
     // В режиме «другой сервер» cookie не доедет — запомним токен для заголовка.
     if (state.server && data.token) { state.server = { ...state.server, token: data.token }; saveServer(state.server); }
     $("#login-view").hidden = true; showApp();
+    scheduleBalances();
   }
   else { errBox.textContent = data.error || "Ошибка входа."; errBox.hidden = false; }
 });
@@ -1424,16 +1427,56 @@ $("#btn-stop").addEventListener("click", async () => {
   if (!state.conversationId) return;
   await api("/api/agent/stop", { method: "POST", body: JSON.stringify({ conversation_id: state.conversationId }) });
 });
+// ---------- Живой остаток на балансах (под окном ввода) ----------
+// Показывает, сколько денег ОСТАЛОСЬ у DeepSeek и OpenRouter. Обновляется
+// после каждого шага агента и раз в минуту; данные берутся из /api/balances
+// (там кэш на 60 с, чтобы не долбить API провайдеров).
+let balancesTimer = null;
+
+function fmtMoney(v) {
+  return (v === null || v === undefined) ? "—" : "$" + Number(v).toFixed(2);
+}
+
+async function refreshBalances() {
+  const b = $("#usage");
+  if (!b) return;
+  try {
+    const r = await api("/api/balances");
+    if (!r.ok) return;
+    const data = await r.json();
+    if (!data.ok) { b.textContent = "Балансы недоступны: " + (data.error || ""); return; }
+    const parts = [];
+    for (const [name, info] of Object.entries(data.providers || {})) {
+      const label = name === "deepseek" ? "DeepSeek" : name === "openrouter" ? "OpenRouter" : name;
+      let line = `${label}: ${fmtMoney(info.amount)}`;
+      if (info.low) line += " ⚠ мало";
+      parts.push(line);
+    }
+    if ((data.providers && Object.keys(data.providers).length > 1) && data.total) {
+      parts.push(`всего: ${fmtMoney(data.total.amount)}`);
+    }
+    b.textContent = "На балансе — " + parts.join(" · ");
+  } catch (err) { /* тихо: счётчик не должен мешать работе */ }
+}
+
+function scheduleBalances() {
+  refreshBalances();
+  if (balancesTimer) clearInterval(balancesTimer);
+  balancesTimer = setInterval(refreshBalances, 60000);
+}
+
 function showUsage(u) {
   const b = $("#usage"); b.hidden = false;
   const peak = u.peak ? " · пик×2" : "";
   // Запасная модель на пике: показываем, что сработала подмена и почему.
   const fb = u.fallback ? ` · запасная (${u.why || "пик"})` : "";
   const step = `↑${u.input_tokens} ↓${u.output_tokens} · ≈ $${u.estimated_cost} ${u.currency} · ${u.model || state.model || ""}${peak}${fb}`;
-  // Счётчик за сессию — сумма всех запусков этого чата (главное число).
+  // Счётчик за сессию — сумма всех запусков этого чата.
   const s = u.session;
   const session = s ? `за разговор: ↑${s.input_tokens} ↓${s.output_tokens} · ≈ $${s.estimated_cost} ${s.currency}` : "";
   b.textContent = session ? `${session} · шаг: ${step}` : step;
+  // Остаток на балансах — рядом, обновляем после каждого шага агента.
+  refreshBalances();
 }
 
 // ---------- Подтверждение ----------
