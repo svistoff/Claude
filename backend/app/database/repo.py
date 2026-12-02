@@ -452,7 +452,7 @@ def recent_work(limit: int = 20) -> list[dict]:
 
 def add_balance_snapshot(amount: float, currency: str = "USD",
                          provider: str = "deepseek", min_gap_seconds: int = 300) -> dict | None:
-    """Записать замер баланса.
+    """Записать замер баланса провайдера.
 
     min_gap_seconds — не писать чаще, чем раз в столько секунд, если сумма
     не изменилась: иначе каждый просмотр баланса добавлял бы строку.
@@ -461,6 +461,7 @@ def add_balance_snapshot(amount: float, currency: str = "USD",
     from datetime import datetime, timedelta, timezone
     with get_session() as db:
         last = db.execute(select(BalanceSnapshot)
+                          .where(BalanceSnapshot.provider == provider)
                           .order_by(BalanceSnapshot.created_at.desc()).limit(1)).scalars().first()
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         if last is not None and abs(float(last.amount) - float(amount)) < 1e-9:
@@ -473,21 +474,22 @@ def add_balance_snapshot(amount: float, currency: str = "USD",
                 "provider": snap.provider, "created_at": snap.created_at.isoformat()}
 
 
-def balance_history(days: int = 30) -> list[dict]:
-    """Замеры баланса за период (по возрастанию времени)."""
+def balance_history(days: int = 30, provider: str = "deepseek") -> list[dict]:
+    """Замеры баланса провайдера за период (по возрастанию времени)."""
     from datetime import datetime, timedelta, timezone
     since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
     with get_session() as db:
         rows = db.execute(select(BalanceSnapshot)
-                          .where(BalanceSnapshot.created_at >= since)
+                          .where(BalanceSnapshot.created_at >= since,
+                                 BalanceSnapshot.provider == provider)
                           .order_by(BalanceSnapshot.created_at)).scalars().all()
         return [{"amount": r.amount, "currency": r.currency,
                  "provider": r.provider, "created_at": r.created_at.isoformat()}
                 for r in rows]
 
 
-def balance_spent_since(hours: int = 24) -> float | None:
-    """Сколько потрачено за период: первый минус последний замер.
+def balance_spent_since(hours: int = 24, provider: str = "deepseek") -> float | None:
+    """Сколько потрачено у провайдера: первый минус последний замер.
 
     None — если замеров меньше двух (считать нечего).
     """
@@ -495,21 +497,23 @@ def balance_spent_since(hours: int = 24) -> float | None:
     since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
     with get_session() as db:
         rows = db.execute(select(BalanceSnapshot.amount)
-                          .where(BalanceSnapshot.created_at >= since)
+                          .where(BalanceSnapshot.created_at >= since,
+                                 BalanceSnapshot.provider == provider)
                           .order_by(BalanceSnapshot.created_at)).scalars().all()
     if len(rows) < 2:
         return None
     return round(float(rows[0]) - float(rows[-1]), 4)
 
 
-def balance_spent_by_day(days: int = 7) -> list[dict]:
-    """Траты по дням — для графика. [{date, spent, amount_end}]."""
+def balance_spent_by_day(days: int = 7, provider: str = "deepseek") -> list[dict]:
+    """Траты провайдера по дням — для графика. [{date, spent, amount_end}]."""
     from datetime import datetime, timedelta, timezone
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     start = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
     with get_session() as db:
         rows = db.execute(select(BalanceSnapshot)
-                          .where(BalanceSnapshot.created_at >= start)
+                          .where(BalanceSnapshot.created_at >= start,
+                                 BalanceSnapshot.provider == provider)
                           .order_by(BalanceSnapshot.created_at)).scalars().all()
     if not rows:
         return []

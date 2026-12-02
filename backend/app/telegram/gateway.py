@@ -425,12 +425,12 @@ class Gateway:
 
     # --- Тикер баланса ИИ ---------------------------------------------------
     async def cmd_balance(self, chat_id: str) -> None:
-        """Баланс ИИ + динамика трат (общая по аккаунту, не по чатам)."""
-        b = await asyncio.to_thread(ai_balance.with_dynamics)
+        """Балансы по провайдерам (DeepSeek и OpenRouter отдельно) + траты."""
+        data = await asyncio.to_thread(ai_balance.with_dynamics)
         await self.send_widget(
-            chat_id, tg_widgets.balance_widget(b),
-            caption="Баланс ИИ и траты",
-            fallback_text=ai_balance.as_text(b), key="balance",
+            chat_id, tg_widgets.balance_widget(data),
+            caption="Балансы ИИ: DeepSeek и OpenRouter",
+            fallback_text=ai_balance.as_text(data), key="balance",
         )
 
     async def cmd_close_task(self, chat_id: str, rest: str, done: bool) -> None:
@@ -833,14 +833,18 @@ class Gateway:
             return "Показал в чате"
 
         if kind == "balance":
-            b = await asyncio.to_thread(ai_balance.with_dynamics)
-            if b.get("amount") is None:
-                return '{"amount":"—"}'
-            sign = "$" if b.get("currency") == "USD" else ""
-            dyn = ai_balance.dynamics_text(b)
-            return ('{"amount":"%s%.2f","days_left":%d,"dyn":"%s"}'
-                    % (sign, b["amount"], b.get("days_left") or -1,
-                       dyn.replace('"', "'")[:120]))
+            data = await asyncio.to_thread(ai_balance.with_dynamics)
+            providers_data = data.get("providers") or {}
+            total = (data.get("total") or {}).get("amount")
+            lines = []
+            for name, b in providers_data.items():
+                if b.get("amount") is None:
+                    continue
+                sign = "$" if b.get("currency", "USD") == "USD" else ""
+                lines.append(f"{name}:{sign}{b['amount']:.2f}")
+            if total is not None and len(lines) > 1:
+                lines.append(f"total:${total:.2f}")
+            return "{" + ",".join(f'"{l.split(":")[0]}":"{l.split(":")[1]}"' for l in lines) + "}"
 
         return "Не понял команду"
 

@@ -183,87 +183,98 @@ def roulette_widget(tasks: list[dict]) -> str:
 
 # --- Тикер баланса ИИ --------------------------------------------------------
 
-def balance_widget(balance: dict) -> str:
-    """Тикер остатка на балансе ИИ: сумма, полоска запаса, кнопка «Обновить».
+def balance_widget(data: dict) -> tuple[str, str]:
+    """Виджет балансов: каждый провайдер отдельно + траты по дням.
 
-    balance — {"amount": 0.05, "currency": "USD", "days_left": 12|None,
-               "spent_today": 0.02|None, "spent_week": 0.1|None,
-               "by_day": [{"date","spent","amount_end"}]}
+    data — результат balance.with_dynamics():
+        {"providers": {"deepseek": {...}, "openrouter": {...}}, "total": {...}}
     """
-    amount = float(balance.get("amount") or 0)
-    currency = balance.get("currency", "USD")
-    sign = "$" if currency == "USD" else ""
-    days = balance.get("days_left")
-    width = 100 if days is None else max(3, min(100, round(days / 30 * 100)))
-    level = "low" if amount < 1 else ("mid" if amount < 5 else "ok")
-    tip = ("Пополни, иначе агент остановится." if level == "low"
-           else "Хватает с запасом." if level == "ok" else "Запас небольшой.")
-    if days:
-        tip += f" Хватит примерно на {days} дн."
+    providers_data = data.get("providers") or {}
+    total = data.get("total") or {}
+    names = {"deepseek": "DeepSeek", "openrouter": "OpenRouter"}
 
-    # Динамика: сколько потрачено за сутки/неделю и столбики по дням.
-    spent_today = balance.get("spent_today")
-    spent_week = balance.get("spent_week")
-    dyn_parts: list[str] = []
-    if spent_today is not None:
-        dyn_parts.append(f"за сутки {sign}{spent_today:.2f}")
-    if spent_week is not None:
-        dyn_parts.append(f"за неделю {sign}{spent_week:.2f}")
-    dyn_line = ("Потрачено: " + ", ".join(dyn_parts)) if dyn_parts else ""
+    blocks: list[str] = []
+    for name, b in providers_data.items():
+        amount = b.get("amount")
+        if amount is None:
+            blocks.append(f'<div class="prov"><div class="pname">{names.get(name, name)}</div>'
+                          f'<div class="hint">не удалось узнать</div></div>')
+            continue
+        currency = b.get("currency", "USD")
+        sign = "$" if currency == "USD" else ""
+        days = b.get("days_left")
+        level = "low" if amount < 1 else ("mid" if amount < 5 else "ok")
+        tip = ("мало — пополни" if level == "low"
+               else "запас есть" if level == "ok" else "запас небольшой")
+        if days:
+            tip += f", на {days} дн."
 
-    by_day = balance.get("by_day") or []
-    bars = ""
-    if any(d.get("spent") for d in by_day):
-        names = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
-        import datetime as _dt
-        peak = max([d.get("spent") or 0 for d in by_day] + [0.0001])
         parts = []
-        for d in by_day:
-            try:
-                wd = _dt.date.fromisoformat(d["date"]).weekday()
-            except (ValueError, KeyError):
-                wd = 0
-            spent = d.get("spent") or 0
-            height = max(3, round(spent / peak * 34))
-            parts.append(
-                f'<div class="col"><div class="b" style="height:{height}px"></div>'
-                f'<div class="lbl">{names[wd]}</div></div>')
-        bars = ('<div class="bars">' + "".join(parts) + "</div>"
-                '<div class="hint">Траты по дням</div>')
+        if b.get("spent_today") is not None:
+            parts.append(f"сутки {sign}{b['spent_today']:.2f}")
+        if b.get("spent_week") is not None:
+            parts.append(f"неделя {sign}{b['spent_week']:.2f}")
+        dyn = ("Потрачено: " + ", ".join(parts)) if parts else ""
 
-    state = state_json({"amount": f"{sign}{amount:.2f}",
-                        "days_left": days if days is not None else -1,
-                        "spent_week": spent_week if spent_week is not None else -1})
+        by_day = b.get("by_day") or []
+        bars = ""
+        if any(d.get("spent") for d in by_day):
+            wd_names = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
+            import datetime as _dt
+            peak = max([d.get("spent") or 0 for d in by_day] + [0.0001])
+            cells = []
+            for d in by_day:
+                try:
+                    wd = _dt.date.fromisoformat(d["date"]).weekday()
+                except (ValueError, KeyError):
+                    wd = 0
+                spent = d.get("spent") or 0
+                height = max(3, round(spent / peak * 30))
+                cells.append(
+                    f'<div class="col"><div class="b" style="height:{height}px"></div>'
+                    f'<div class="lbl">{wd_names[wd]}</div></div>')
+            bars = '<div class="bars">' + "".join(cells) + "</div>"
+
+        blocks.append(
+            f'<div class="prov {level}">'
+            f'<div class="pname">{names.get(name, name)}</div>'
+            f'<div class="tick"><span class="big">{sign}{amount:.2f}</span>'
+            f'<span class="hint">{escape(currency)}</span></div>'
+            f'<div class="hint">{tip}</div>'
+            + (f'<div class="hint">{dyn}</div>' if dyn else "")
+            + bars + "</div>")
+
+    total_amount = total.get("amount")
+    total_line = ""
+    if total_amount is not None and total.get("providers_count", 0) > 1:
+        total_line = (f'<div class="total">Всего на счетах: '
+                      f'<b>${total_amount:.2f}</b></div>')
+
+    state = state_json({
+        "total": f"{total_amount:.2f}" if total_amount is not None else "—",
+        "providers": {n: f"{(b.get('amount') or 0):.2f}" for n, b in providers_data.items()},
+    })
     return (
         f"<style>{COMMON_CSS}"
+        ".prov{padding:8px 0;border-bottom:1px solid var(--tg-theme-section-separator-color)}"
+        ".prov:last-of-type{border-bottom:none}"
+        ".pname{font:600 14px system-ui,sans-serif;margin-bottom:2px}"
         ".tick{display:flex;align-items:baseline;gap:8px}"
         ".low .big{color:var(--tg-theme-destructive-text-color)}"
-        ".track{height:6px;border-radius:3px;background:var(--tg-theme-secondary-bg-color);"
-        "margin:8px 0 6px;overflow:hidden}"
-        ".fill{height:100%;border-radius:3px;background:var(--tg-theme-button-color)}"
-        ".bars{display:flex;align-items:flex-end;gap:5px;margin:10px 0 2px}"
+        ".bars{display:flex;align-items:flex-end;gap:5px;margin:6px 0 2px}"
         ".col{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px}"
         ".b{width:100%;border-radius:4px 4px 1px 1px;background:var(--tg-theme-button-color)}"
         ".lbl{font-size:11px;color:var(--tg-theme-hint-color)}"
+        ".total{margin-top:10px;font:15px system-ui,sans-serif}"
         "</style>"
-        f'<div class="{level}">'
-        '<div class="tick">'
-        f'<span class="big" id="amt">{sign}{amount:.2f}</span>'
-        f'<span class="hint">{escape(currency)}</span></div>'
-        f'<div class="track"><div class="fill" style="width:{width}%"></div></div>'
-        f'<div class="hint" id="tip">{tip}</div></div>'
-        + (f'<div class="hint" id="dyn" style="margin-top:6px">{dyn_line}</div>'
-           if dyn_line else '<div class="hint" id="dyn" style="margin-top:6px"></div>')
-        + bars +
-        '<button class="mini ghost" style="margin-top:8px" onclick="upd()">Обновить</button>'
+        + "".join(blocks) + total_line +
+        '<button class="mini ghost" style="margin-top:10px" onclick="upd()">Обновить</button>'
         '<div class="hint" id="msg" style="margin-top:6px"></div>'
         "<script>"
         "const TW=window.TelegramWidget,$=(i)=>document.getElementById(i);"
         "function upd(){$('msg').textContent='Спрашиваю…';"
         "TW.request('balance').then((a)=>{"
-        "try{const d=JSON.parse(a.result);$('amt').textContent=d.amount;"
-        "if(d.dyn)$('dyn').textContent=d.dyn;"
-        "$('msg').textContent='Обновлено только что.';}"
+        "try{const d=JSON.parse(a.result);$('msg').textContent='Обновлено только что.';}"
         "catch(e){$('msg').textContent='Не понял ответ';}},"
         "(e)=>{$('msg').textContent='Не вышло: '+e.code;});}"
         "</script>"

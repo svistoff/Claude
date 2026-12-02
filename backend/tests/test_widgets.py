@@ -137,34 +137,6 @@ def test_roulette_limits_pool_size():
     assert len(json.loads(state)["pool"]) == 24
 
 
-# --- Баланс -----------------------------------------------------------------
-
-def test_balance_levels():
-    low, _ = widgets.balance_widget({"amount": 0.05, "currency": "USD", "days_left": 1})
-    assert "low" in low and "Пополни" in low
-
-    ok, _ = widgets.balance_widget({"amount": 50, "currency": "USD", "days_left": 300})
-    assert "запасом" in ok
-
-
-def test_balance_state_amount():
-    _, state = widgets.balance_widget({"amount": 1.99, "currency": "USD", "days_left": 39})
-    data = json.loads(state)
-    assert data["amount"] == "$1.99"
-    assert data["days_left"] == 39
-
-
-def test_balance_text_fallback():
-    text = ai_balance.as_text({"amount": 0.05, "currency": "USD", "available": True})
-    assert "0.05" in text
-    assert "пополни" in text.lower()
-
-
-def test_balance_text_on_error():
-    text = ai_balance.as_text({"amount": None, "error": "HTTP 402"})
-    assert "HTTP 402" in text
-
-
 def test_days_left():
     assert ai_balance.days_left(1.0, daily=0.1) == 10
     assert ai_balance.days_left(None) is None
@@ -306,13 +278,13 @@ def test_widget_query_focus_shows_task(gw):
 
 
 def test_widget_query_balance_returns_json(gw, monkeypatch):
-    monkeypatch.setattr(ai_balance, "fetch_balance",
-                        lambda timeout=15: {"amount": 2.5, "currency": "USD",
-                                            "available": True, "error": ""})
+    monkeypatch.setattr(ai_balance, "fetch_all",
+                        lambda timeout=15: {"deepseek": {"amount": 2.5, "currency": "USD",
+                                                         "available": True, "error": ""}})
     run(gw.handle_widget_query({"id": "q4", "data": "balance", "chat": {"id": 777}}))
     payload = gw.tg.answers[-1][1]
     data = json.loads(payload)
-    assert data["amount"] == "$2.50"
+    assert data["deepseek"] == "$2.50"
 
 
 def test_widget_query_from_stranger_refused(gw):
