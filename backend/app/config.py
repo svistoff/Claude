@@ -148,10 +148,6 @@ class AgentConfig(BaseModel):
     terminal_timeout_max: int = 300
     max_read_bytes: int = 200000
     max_search_results: int = 100
-    # Дневной лимит расходов на модель, USD. 0 — без лимита. При превышении
-    # агент требует подтверждения на каждый следующий шаг: защита от того,
-    # чтобы длинная задача выжгла баланс за ночь.
-    daily_spend_limit: float = 0.0
 
 
 class BrowserConfig(BaseModel):

@@ -74,5 +74,7 @@ def test_openrouter_profile_has_referer_headers():
 
 
 def test_label_for():
-    assert providers.label_for("deepseek-flash") == "DeepSeek Flash"
+    # Основная модель теперь через OpenRouter; прямая помечена «(напрямую)».
+    assert providers.label_for("deepseek/deepseek-v4.1-flash-1017") == "DeepSeek Flash"
+    assert providers.label_for("deepseek-flash") == "DeepSeek Flash (напрямую)"
     assert providers.label_for("unknown-id") == "unknown-id"

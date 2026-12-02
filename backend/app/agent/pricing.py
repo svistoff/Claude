@@ -15,6 +15,10 @@ from .runtime import Usage
 # если в config.yaml не заданы точные. Для не-DeepSeek пиковых часов нет.
 # Цены OpenRouter — из их публичного /api/v1/models (проверено 21.11.2026).
 DEFAULT_RATES: dict[str, dict] = {
+    # Та же модель через OpenRouter: в 7 раз дешевле по входу, кэш-скидки
+    # считает сам OpenRouter.
+    "deepseek/deepseek-v4.1-flash-1017": {"input": 0.02, "input_cache_hit": 0.0,
+                                          "output": 0.20},
     "deepseek-flash":  {"input": 0.15, "input_cache_hit": 0.003, "output": 0.60},
     "deepseek-v4-pro": {"input": 0.66, "input_cache_hit": 0.022, "output": 1.98},
     "gpt-5":           {"input": 1.25, "input_cache_hit": 0.0, "output": 10.0},
@@ -57,9 +61,9 @@ def active_model() -> str:
     fallback = (cfg.peak_fallback or "").strip()
     if not (cfg.peak_fallback_enabled and fallback and fallback != model):
         return model
-    # Запасная включается только для пиковых моделей DeepSeek: у OpenRouter и
-    # OpenAI пиковых надбавок нет, подменять их незачем.
-    if not model.startswith("deepseek"):
+    # Запасная включается только для моделей напрямую у DeepSeek: у OpenRouter
+    # и OpenAI пиковых надбавок нет, подменять их незачем.
+    if not model.startswith("deepseek-"):
         return model
     if not is_peak_now():
         return model
@@ -80,7 +84,9 @@ def estimate_cost(usage: Usage) -> dict:
 
     # Пиковые часы — только у DeepSeek и только когда работаем на нём.
     now = datetime.now(timezone.utc)
-    peak = used.startswith("deepseek") and _is_peak(now, pricing.peak_windows_utc)
+    # Пиковая надбавка — только у моделей напрямую у DeepSeek (id без «/»).
+    peak = ("/" not in used) and used.startswith("deepseek") and _is_peak(
+        now, pricing.peak_windows_utc)
     mult = pricing.peak_multiplier if peak else 1.0
 
     per_m = 1_000_000

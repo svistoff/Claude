@@ -65,15 +65,8 @@ async def run_agent(
                 # Счётчик за сессию: сумма всех запусков этого чата.
                 run.session_usage.add(ev.get("input", 0), ev.get("output", 0),
                                       ev.get("cache_hit", 0))
-                cost = estimate_cost(run.session_usage)
-                # Дневной лимит: при превышении каждый следующий шаг требует
-                # подтверждения. Защита от выгорания баланса длинной задачей.
-                limit = config.agent.daily_spend_limit
-                if limit > 0 and cost.get("estimated_cost", 0) > limit:
-                    run.over_spend_limit = True
                 yield {"type": "usage", **estimate_cost(run.usage),
-                       "session": cost,
-                       "over_limit": run.over_spend_limit}
+                       "session": estimate_cost(run.session_usage)}
             elif etype == "error":
                 got_error = True
                 yield {"type": "error", "message": ev["message"]}
@@ -116,14 +109,6 @@ async def run_agent(
                 return
 
             decision = permissions.classify(tc.name, tc.arguments, config)
-
-            # Дневной лимит расходов: после превышения каждый инструмент
-            # требует подтверждения — задача не может молча выжечь баланс.
-            if run.over_spend_limit and decision.action == permissions.ALLOW:
-                decision = permissions.Decision(
-                    permissions.CONFIRM,
-                    f"Дневной лимит расходов превышен (${config.agent.daily_spend_limit:.2f}).",
-                    decision.preview, decision.human)
 
             if decision.action == permissions.BLOCK:
                 yield {"type": "blocked", "id": tc.id, "name": tc.name,

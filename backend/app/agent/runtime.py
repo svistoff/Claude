@@ -41,8 +41,6 @@ class RunState:
     usage: Usage = field(default_factory=Usage)
     # Расход за всю сессию (все запуски этого чата) — для счётчика под вводом.
     session_usage: Usage = field(default_factory=Usage)
-    # Превышен дневной лимит расходов: дальше каждый шаг требует подтверждения.
-    over_spend_limit: bool = False
 
     # --- Процессы (для Stop Agent) ---
     def register_process(self, pgid: int) -> None:

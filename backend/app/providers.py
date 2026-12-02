@@ -24,8 +24,14 @@ PROVIDERS: dict[str, dict] = {
 # версия через точку («claude-sonnet-5.5»), иначе запрос падает с 400.
 # Цены — из их публичного /api/v1/models, USD за 1M токенов (проверено 21.11.2026).
 DEFAULT_CATALOG: list[dict] = [
-    {"id": "deepseek-flash",  "provider": "deepseek",   "label": "DeepSeek Flash"},
-    {"id": "deepseek-v4-pro", "provider": "deepseek",   "label": "DeepSeek V4 Pro"},
+    # Основная модель: та же DeepSeek V4.1 Flash, что и напрямую, но через
+    # OpenRouter — $0.02/$0.20 за 1M против $0.15/$0.60 (в 7 раз дешевле по
+    # входу), и один баланс на все модели.
+    {"id": "deepseek/deepseek-v4.1-flash-1017", "provider": "openrouter",
+     "label": "DeepSeek Flash"},
+    {"id": "deepseek-flash",  "provider": "deepseek",   "label": "DeepSeek Flash (напрямую)"},
+    {"id": "deepseek-v4-pro", "provider": "deepseek",   "label": "DeepSeek V4 Pro (напрямую)"},
+    {"id": "z-ai/glm-5.3-flash", "provider": "openrouter", "label": "GLM 5.3 Flash"},
     {"id": "gpt-5",           "provider": "openai",     "label": "GPT-5"},
     {"id": "gpt-5-mini",      "provider": "openai",     "label": "GPT-5 mini"},
     {"id": "anthropic/claude-opus-5.5",   "provider": "openrouter", "label": "Claude Opus 5.5"},
@@ -33,10 +39,6 @@ DEFAULT_CATALOG: list[dict] = [
     {"id": "anthropic/claude-haiku-5.5",  "provider": "openrouter", "label": "Claude Haiku 5.5"},
     {"id": "google/gemini-3.1-pro-preview", "provider": "openrouter", "label": "Gemini 3.1 Pro"},
     {"id": "google/gemini-2.5-pro",       "provider": "openrouter", "label": "Gemini 2.5 Pro"},
-    # Дёшево и с инструментами: годится как запасная модель на пиковые часы
-    # DeepSeek. Цена $0.15/$0.50 за 1M — заметно ниже пикового DeepSeek
-    # ($0.30/$1.20), контекст 1M токенов, tool calling поддержан.
-    {"id": "z-ai/glm-5.3-flash", "provider": "openrouter", "label": "GLM 5.3 Flash"},
 ]
 
 
